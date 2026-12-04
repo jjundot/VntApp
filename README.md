@@ -114,7 +114,9 @@ Android 同一时间通常只能启用一个 VPN 服务。启动 VNT 前，请�
 
 生成的调试安装包位于 `app/build/outputs/apk/debug/`。
 
-推送 tag 后，GitHub Actions 会自动构建并发布三个架构的签名 APK。构建时优先使用 VNT 核心仓库的同名 Release；找不到同名版本时使用 latest Release。
+推送 tag 后，GitHub Actions 会自动构建并发布三个架构的签名 APK。工作流默认检出 VNT 核心 v2.0.11，应用 `patches/android-tcp-source-nat.patch` 后重新编译 JNI。手动触发时可以指定与补丁兼容的核心版本。
+
+本地构建包含该修复的 JNI 时，先对核心源码应用同一补丁，再将该源码目录作为 `VNT_DIR` 传给 `scripts/build-android-jni.sh`。
 
 ## 相关项目
 

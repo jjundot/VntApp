@@ -1,0 +1,406 @@
+diff --git a/vnt-core/src/enhanced_tunnel/outbound.rs b/vnt-core/src/enhanced_tunnel/outbound.rs
+index e5ef155..de762e9 100644
+--- a/vnt-core/src/enhanced_tunnel/outbound.rs
++++ b/vnt-core/src/enhanced_tunnel/outbound.rs
+@@ -79,6 +79,21 @@ impl EnhancedOutbound {
+         inner.ipv4_outbound(data).await;
+     }
+
++    #[cfg(target_os = "android")]
++    pub(crate) fn overlay_for_remote(&self, destination: Ipv4Addr) -> Option<Ipv4Addr> {
++        let inner = self.inner.load();
++        let net = inner.network.get()?;
++        if net.network().contains(&destination)
++            || net.gateway == Some(destination)
++            || destination.is_multicast()
++            || destination.is_broadcast()
++            || !inner.hybrid_outbound.has_external_route(&destination)
++        {
++            return None;
++        }
++        Some(net.ip)
++    }
++
+     pub async fn ethernet_outbound(&self, data: TransmissionBytes) -> Option<TransmissionBytes> {
+         let inner = self.inner.load();
+         inner.ethernet_outbound(data).await
+diff --git a/vnt-core/src/tun/android_tcp_nat.rs b/vnt-core/src/tun/android_tcp_nat.rs
+new file mode 100644
+index 0000000..2248b89
+--- /dev/null
++++ b/vnt-core/src/tun/android_tcp_nat.rs
+@@ -0,0 +1,251 @@
++//! Android can deliver TCP sockets bound to a physical interface to the VPN.
++//! Give those sockets a return address on the overlay while in the tunnel.
++use pnet_packet::MutablePacket;
++use pnet_packet::ip::IpNextHeaderProtocols;
++use pnet_packet::ipv4::{Ipv4Packet, MutableIpv4Packet, checksum as ipv4_checksum};
++use pnet_packet::tcp::{MutableTcpPacket, TcpPacket, ipv4_checksum as tcp_checksum};
++use std::collections::HashMap;
++use std::net::{Ipv4Addr, SocketAddrV4};
++use std::time::{Duration, Instant};
++
++const IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
++const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
++const MAX_FLOWS: usize = 16384;
++
++#[cfg(target_os = "android")]
++#[derive(Default)]
++pub(super) struct InterfaceAddresses {
++    addresses: std::collections::HashSet<Ipv4Addr>,
++    last_refresh: Option<Instant>,
++}
++
++#[cfg(target_os = "android")]
++impl InterfaceAddresses {
++    pub(super) fn contains(&mut self, source: Ipv4Addr) -> bool {
++        if self
++            .last_refresh
++            .is_none_or(|time| time.elapsed() >= Duration::from_secs(2))
++        {
++            self.addresses.clear();
++            if let Ok(interfaces) = getifaddrs::getifaddrs() {
++                self.addresses
++                    .extend(interfaces.filter_map(|interface| match interface.address {
++                        getifaddrs::Address::V4(addr) => Some(addr.address),
++                        _ => None,
++                    }));
++            }
++            self.last_refresh = Some(Instant::now());
++        }
++        self.addresses.contains(&source)
++    }
++}
++
++#[derive(Clone, Copy, Eq, Hash, PartialEq)]
++struct Flow {
++    local: SocketAddrV4,
++    remote: SocketAddrV4,
++}
++
++struct Binding {
++    original: Flow,
++    last_seen: Instant,
++}
++
++pub(super) struct AndroidTcpNat {
++    outbound: HashMap<Flow, Flow>,
++    inbound: HashMap<Flow, Binding>,
++    last_sweep: Instant,
++}
++
++impl Default for AndroidTcpNat {
++    fn default() -> Self {
++        Self {
++            outbound: HashMap::new(),
++            inbound: HashMap::new(),
++            last_sweep: Instant::now(),
++        }
++    }
++}
++
++impl AndroidTcpNat {
++    pub(super) fn outbound(
++        &mut self,
++        packet: &mut [u8],
++        overlay_for_remote: impl FnOnce(Ipv4Addr) -> Option<Ipv4Addr>,
++        is_local_address: impl FnOnce(Ipv4Addr) -> bool,
++    ) -> bool {
++        let Some(flow) = tcp_flow(packet) else {
++            return true;
++        };
++        let Some(overlay) = overlay_for_remote(*flow.remote.ip()) else {
++            return true;
++        };
++        let now = Instant::now();
++        if now.duration_since(self.last_sweep) >= SWEEP_INTERVAL {
++            self.inbound.retain(|_, binding| {
++                if now.duration_since(binding.last_seen) < IDLE_TIMEOUT {
++                    return true;
++                }
++                self.outbound.remove(&binding.original);
++                false
++            });
++            self.last_sweep = now;
++        }
++        let translated = if let Some(translated) = self.outbound.get(&flow).copied() {
++            self.inbound.get_mut(&translated).unwrap().last_seen = now;
++            translated
++        } else {
++            if *flow.local.ip() != overlay && !is_local_address(*flow.local.ip()) {
++                return true;
++            }
++            // Reserve native TCP tuples too, so a socket bound to the VPN IP
++            // and one bound to Wi-Fi can contact the same peer concurrently.
++            let mut candidate = Flow {
++                local: SocketAddrV4::new(overlay, flow.local.port()),
++                remote: flow.remote,
++            };
++            let occupied = self.inbound.contains_key(&candidate);
++            if self.inbound.len() >= MAX_FLOWS {
++                return candidate == flow && !occupied;
++            }
++            if occupied {
++                let Some(port) = (49152..=65535).find(|port| {
++                    candidate.local.set_port(*port);
++                    !self.inbound.contains_key(&candidate)
++                }) else {
++                    return false;
++                };
++                candidate.local.set_port(port);
++            }
++            self.outbound.insert(flow, candidate);
++            self.inbound.insert(
++                candidate,
++                Binding {
++                    original: flow,
++                    last_seen: now,
++                },
++            );
++            candidate
++        };
++        if translated != flow {
++            rewrite_tcp(packet, translated.local, true);
++        }
++        true
++    }
++
++    pub(super) fn inbound(&mut self, packet: &mut [u8]) {
++        let Some(flow) = tcp_flow(packet) else {
++            return;
++        };
++        let Some(binding) = self.inbound.get_mut(&Flow {
++            local: flow.remote,
++            remote: flow.local,
++        }) else {
++            return;
++        };
++        binding.last_seen = Instant::now();
++        if binding.original.local != flow.remote {
++            rewrite_tcp(packet, binding.original.local, false);
++        }
++    }
++}
++
++fn tcp_flow(bytes: &[u8]) -> Option<Flow> {
++    let ip = Ipv4Packet::new(bytes)?;
++    let header_len = usize::from(ip.get_header_length()) * 4;
++    if ip.get_version() != 4
++        || ip.get_next_level_protocol() != IpNextHeaderProtocols::Tcp
++        || ip.get_flags() & 1 != 0
++        || ip.get_fragment_offset() != 0
++        || header_len < 20
++    {
++        return None;
++    }
++    let tcp = TcpPacket::new(bytes.get(header_len..usize::from(ip.get_total_length()))?)?;
++    Some(Flow {
++        local: SocketAddrV4::new(ip.get_source(), tcp.get_source()),
++        remote: SocketAddrV4::new(ip.get_destination(), tcp.get_destination()),
++    })
++}
++
++// Called only for packets whose IPv4 and TCP lengths were checked by tcp_flow.
++fn rewrite_tcp(bytes: &mut [u8], address: SocketAddrV4, outbound: bool) {
++    let mut ip = MutableIpv4Packet::new(bytes).unwrap();
++    if outbound {
++        ip.set_source(*address.ip());
++    } else {
++        ip.set_destination(*address.ip());
++    }
++    let source = ip.get_source();
++    let destination = ip.get_destination();
++    let payload_len = usize::from(ip.get_total_length()) - usize::from(ip.get_header_length()) * 4;
++    let mut tcp = MutableTcpPacket::new(&mut ip.payload_mut()[..payload_len]).unwrap();
++    if outbound {
++        tcp.set_source(address.port());
++    } else {
++        tcp.set_destination(address.port());
++    }
++    tcp.set_checksum(tcp_checksum(&tcp.to_immutable(), &source, &destination));
++    ip.set_checksum(ipv4_checksum(&ip.to_immutable()));
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pnet_packet::Packet;
++
++    fn packet(source: SocketAddrV4, dest: SocketAddrV4) -> [u8; 40] {
++        let mut bytes = [0; 40];
++        let mut ip = MutableIpv4Packet::new(&mut bytes).unwrap();
++        ip.set_version(4);
++        ip.set_header_length(5);
++        ip.set_total_length(40);
++        ip.set_next_level_protocol(IpNextHeaderProtocols::Tcp);
++        ip.set_source(*source.ip());
++        ip.set_destination(*dest.ip());
++        let mut tcp = MutableTcpPacket::new(ip.payload_mut()).unwrap();
++        tcp.set_data_offset(5);
++        tcp.set_source(source.port());
++        tcp.set_destination(dest.port());
++        bytes
++    }
++
++    #[test]
++    fn restores_physical_destination_without_stealing_native_tcp_flow() {
++        let physical = SocketAddrV4::new(Ipv4Addr::new(10, 51, 5, 101), 42000);
++        let overlay = SocketAddrV4::new(Ipv4Addr::new(192, 168, 226, 168), 42000);
++        let remote = SocketAddrV4::new(Ipv4Addr::new(39, 105, 207, 95), 6051);
++        let mut nat = AndroidTcpNat::default();
++        let mut native = packet(overlay, remote);
++        assert!(nat.outbound(&mut native, |_| Some(*overlay.ip()), |_| true));
++        assert_eq!(native, packet(overlay, remote));
++
++        let mut forwarded = packet(physical, remote);
++        assert!(nat.outbound(&mut forwarded, |_| Some(*overlay.ip()), |_| false));
++        assert_eq!(forwarded, packet(physical, remote));
++
++        let mut outgoing = packet(physical, remote);
++        assert!(nat.outbound(&mut outgoing, |_| Some(*overlay.ip()), |_| true));
++        let translated = tcp_flow(&outgoing).unwrap().local;
++        assert_eq!(translated.ip(), overlay.ip());
++        assert_ne!(translated.port(), overlay.port());
++        let ip = Ipv4Packet::new(&outgoing).unwrap();
++        let tcp = TcpPacket::new(ip.payload()).unwrap();
++        assert_eq!(ip.get_checksum(), ipv4_checksum(&ip));
++        assert_eq!(
++            tcp.get_checksum(),
++            tcp_checksum(&tcp, &ip.get_source(), &ip.get_destination())
++        );
++
++        let mut response = packet(remote, translated);
++        nat.inbound(&mut response);
++        assert_eq!(tcp_flow(&response).unwrap().remote, physical);
++        let mut native_response = packet(remote, overlay);
++        nat.inbound(&mut native_response);
++        assert_eq!(native_response, packet(remote, overlay));
++
++        let mut retry = packet(physical, remote);
++        assert!(nat.outbound(&mut retry, |_| Some(*overlay.ip()), |_| true));
++        assert_eq!(retry, outgoing);
++    }
++}
+diff --git a/vnt-core/src/tun/general.rs b/vnt-core/src/tun/general.rs
+index 1224055..55347c5 100644
+--- a/vnt-core/src/tun/general.rs
++++ b/vnt-core/src/tun/general.rs
+@@ -507,6 +507,12 @@ fn create(
+     device_framed_read.set_read_buffer_size(2048);
+     let device_framed_write = DeviceFramedWrite::new(device.clone(), BytesCodec::new());
+     let outbound_device = device.clone();
++    #[cfg(target_os = "android")]
++    let tcp_nat = Arc::new(std::sync::Mutex::new(
++        super::android_tcp_nat::AndroidTcpNat::default(),
++    ));
++    #[cfg(target_os = "android")]
++    let inbound_tcp_nat = tcp_nat.clone();
+
+     // 读写两个方向独立运行；任一方向结束（出错或设备关闭）都会停止整个任务组，
+     // 避免虚拟网卡失效后其他任务继续运行。
+@@ -514,7 +520,14 @@ fn create(
+     let inbound_stop = intentional_stop.clone();
+     let inbound_group = task_group.clone();
+     let inbound_task = task_group.spawn_restartable(async move {
+-        if let Err(e) = in_device_loop(receiver, device_framed_write).await {
++        if let Err(e) = in_device_loop(
++            receiver,
++            device_framed_write,
++            #[cfg(target_os = "android")]
++            inbound_tcp_nat,
++        )
++        .await
++        {
+             log::error!("in_device_loop error, stopping all tasks: {e:?}");
+         } else {
+             log::warn!("in_device_loop exited, stopping all tasks");
+@@ -531,6 +544,8 @@ fn create(
+             outbound_device,
+             enhanced_outbound,
+             device_mode,
++            #[cfg(target_os = "android")]
++            tcp_nat,
+         )
+         .await
+         {
+@@ -554,6 +569,9 @@ fn create(
+ async fn in_device_loop(
+     receiver: Arc<tokio::sync::Mutex<Receiver<TransmissionBytes>>>,
+     mut device_framed_write: DeviceFramedWrite<BytesCodec, Arc<AsyncDevice>>,
++    #[cfg(target_os = "android")] tcp_nat: Arc<
++        std::sync::Mutex<super::android_tcp_nat::AndroidTcpNat>,
++    >,
+ ) -> anyhow::Result<()> {
+     loop {
+         let data = {
+@@ -563,6 +581,12 @@ async fn in_device_loop(
+         let Some(data) = data else {
+             break;
+         };
++        #[cfg(target_os = "android")]
++        let data = {
++            let mut data = data;
++            tcp_nat.lock().unwrap().inbound(data.as_mut());
++            data
++        };
+         match device_framed_write.send(data).await {
+             Ok(_) => {}
+             Err(e) => {
+@@ -579,7 +603,12 @@ async fn out_device_loop(
+     device: Arc<AsyncDevice>,
+     enhanced_outbound: Arc<EnhancedOutbound>,
+     device_mode: DeviceMode,
++    #[cfg(target_os = "android")] tcp_nat: Arc<
++        std::sync::Mutex<super::android_tcp_nat::AndroidTcpNat>,
++    >,
+ ) -> anyhow::Result<()> {
++    #[cfg(target_os = "android")]
++    let mut interface_addresses = super::android_tcp_nat::InterfaceAddresses::default();
+     while let Some(rs) = device_framed_read.next().await {
+         let bytes_mut = rs?;
+         if device_mode == DeviceMode::Tap {
+@@ -587,6 +616,18 @@ async fn out_device_loop(
+                 device.send(reply.as_ref()).await?;
+             }
+         } else {
++            #[cfg(target_os = "android")]
++            let bytes_mut = {
++                let mut bytes_mut = bytes_mut;
++                if !tcp_nat.lock().unwrap().outbound(
++                    bytes_mut.as_mut(),
++                    |destination| enhanced_outbound.overlay_for_remote(destination),
++                    |source| interface_addresses.contains(source),
++                ) {
++                    continue;
++                }
++                bytes_mut
++            };
+             enhanced_outbound.ipv4_outbound(bytes_mut).await;
+         }
+     }
+diff --git a/vnt-core/src/tun/mod.rs b/vnt-core/src/tun/mod.rs
+index 524e02b..a376610 100644
+--- a/vnt-core/src/tun/mod.rs
++++ b/vnt-core/src/tun/mod.rs
+@@ -1,3 +1,5 @@
++#[cfg(any(target_os = "android", test))]
++mod android_tcp_nat;
+ mod general;
+ pub use general::*;
+ mod sender;
+diff --git a/vnt-core/src/tunnel_core/outbound.rs b/vnt-core/src/tunnel_core/outbound.rs
+index 29c0b5d..00fe931 100644
+--- a/vnt-core/src/tunnel_core/outbound.rs
++++ b/vnt-core/src/tunnel_core/outbound.rs
+@@ -1331,6 +1331,11 @@ impl HybridOutbound {
+         self.basic_outbound.exists_route(dest)
+     }
+
++    #[cfg(target_os = "android")]
++    pub(crate) fn has_external_route(&self, destination: &Ipv4Addr) -> bool {
++        self.external_route.route(destination).is_some()
++    }
++
+     pub fn no_broadcast(&self) -> bool {
+         self.policy.load().no_broadcast
+     }

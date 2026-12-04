@@ -15,6 +15,9 @@ TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 build_abi() {
   local target="$1" abi="$2" clang="$3" cargo_env="$4" cc_env="$5" ar_env="$6"
+  if [[ " ${ABIS:-arm64-v8a armeabi-v7a x86_64} " != *" $abi "* ]]; then
+    return
+  fi
   echo "==> 构建 $abi ($target)"
   export CARGO_TARGET_DIR="$TARGET_DIR"
   export "CARGO_TARGET_${cargo_env}_LINKER=$TOOLCHAIN/$clang"
@@ -25,11 +28,13 @@ build_abi() {
     -p vnt-jni --target "$target"
   local library="$TARGET_DIR/$target/release/libvnt_jni.so"
   test -s "$library"
+  local symbols
+  symbols=$("$TOOLCHAIN/llvm-nm" -D --defined-only "$library")
   # 新 JNI 接口符号在位，旧接口符号已移除
-  "$TOOLCHAIN/llvm-nm" -D --defined-only "$library" | grep -q Java_com_vnt_VntManager_nativeInit
-  "$TOOLCHAIN/llvm-nm" -D --defined-only "$library" | grep -q Java_com_vnt_VntNetwork_nativeNextEvent
-  "$TOOLCHAIN/llvm-nm" -D --defined-only "$library" | grep -q Java_com_vnt_VntNetwork_nativeApplyRuntimeChangeFd
-  if "$TOOLCHAIN/llvm-nm" -D --defined-only "$library" | grep -q Java_com_vnt_VntNetwork_nativeRegister; then
+  grep -q Java_com_vnt_VntManager_nativeInit <<< "$symbols"
+  grep -q Java_com_vnt_VntNetwork_nativeNextEvent <<< "$symbols"
+  grep -q Java_com_vnt_VntNetwork_nativeApplyRuntimeChangeFd <<< "$symbols"
+  if grep -q Java_com_vnt_VntNetwork_nativeRegister <<< "$symbols"; then
     echo "!! $library 仍包含已删除的 nativeRegister 符号" >&2
     exit 1
   fi
