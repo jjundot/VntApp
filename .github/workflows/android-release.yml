@@ -33,6 +33,7 @@ jobs:
     outputs:
       app_tag: ${{ steps.metadata.outputs.app_tag }}
       vnt_tag: ${{ steps.metadata.outputs.vnt_tag }}
+      vnt_commit: ${{ steps.metadata.outputs.vnt_commit }}
       version_name: ${{ steps.metadata.outputs.version_name }}
       version_code: ${{ steps.metadata.outputs.version_code }}
     steps:
@@ -55,10 +56,20 @@ jobs:
               exit 2
             }
           done
+          # Resolve once so all APK variants use the same core even if the release tag moves.
+          tag_ref="refs/tags/$vnt_tag"
+          refs="$(git ls-remote "https://github.com/$VNT_REPOSITORY.git" "$tag_ref" "$tag_ref^{}")"
+          vnt_commit="$(awk -v ref="$tag_ref" '$2 == ref { tag = $1 } $2 == ref "^{}" { commit = $1 } END { print (commit ? commit : tag) }' <<< "$refs")"
+          if [[ ! "$vnt_commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "VNT core tag could not be resolved: $vnt_tag" >&2
+            exit 2
+          fi
+          echo "Building VNT $vnt_tag at $vnt_commit"
           version_name="${app_tag#v}"
           {
             echo "app_tag=$app_tag"
             echo "vnt_tag=$vnt_tag"
+            echo "vnt_commit=$vnt_commit"
             echo "version_name=$version_name"
             echo "version_code=$GITHUB_RUN_NUMBER"
           } >> "$GITHUB_OUTPUT"
@@ -105,7 +116,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: ${{ env.VNT_REPOSITORY }}
-          ref: refs/tags/${{ needs.metadata.outputs.vnt_tag }}
+          ref: ${{ needs.metadata.outputs.vnt_commit }}
           path: vnt-core-source
 
       - name: Install Rust Android targets
