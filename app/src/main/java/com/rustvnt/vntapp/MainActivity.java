@@ -732,10 +732,10 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout source = card();
         source.addView(text("开源项目", 15, true, textStrong()));
         source.addView(text("项目代码、使用说明和问题反馈均托管在 GitHub", 13, false, textMuted()), top(9));
-        TextView repositoryUrl = text("github.com/vnt-dev/vnt", 13, true, INDIGO);
+        TextView repositoryUrl = text("github.com/jjundot/vnt", 13, true, INDIGO);
         repositoryUrl.setTextIsSelectable(true);
         repositoryUrl.setOnClickListener(v -> copyToClipboard(
-                "VNT GitHub 地址", "https://github.com/vnt-dev/vnt"));
+                "VNT GitHub 地址", "https://github.com/jjundot/vnt"));
         source.addView(repositoryUrl, top(12));
         pageHost.addView(source, top(14));
     }
@@ -890,7 +890,7 @@ public final class MainActivity extends AppCompatActivity {
                 "指定目标虚拟 IP 或网段优先经过哪个节点。格式：目标IP或CIDR,中转虚拟IP；填写网关 IP 时强制走服务器中继。");
         ListInput punchModels = new ListInput(connect, "P2P 打洞方式规则", "例如：10.26.1.0/24,IPv4Tcp,IPv4Udp",
                 "＋ 添加打洞规则", toList(config.optJSONArray("punch_model")),
-                "按目标限制允许的打洞方式，双方使用允许集合的交集。模式可为 IPv4Tcp、IPv4Udp、IPv6Tcp、IPv6Udp。");
+                "留空时优先探测 IPv6，UDP 先发，TCP 并行尝试。8 秒内未直连再限速尝试 IPv4，无 IPv6 时跳过等待。直连成功后停止打洞，断开后重新尝试。直连失败时可走中继。自定义规则按双方允许方式的交集生效，保存后重新连接。模式可为 IPv4Tcp、IPv4Udp、IPv6Tcp、IPv6Udp。");
         EditText tunnelPort = field(connect, "隧道端口（P2P 通信）",
                 config.has("tunnel_port") ? String.valueOf(config.optInt("tunnel_port")) : "", false,
                 "留空或 0 为自动分配", "固定监听端口便于路由器映射、防火墙放行和配置可直连地址。有效范围 0–65535。");

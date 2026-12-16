@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # 交叉编译 vnt-jni 的三个 Android ABI，并安装到 VntApp 的 jniLibs。
-#
-# 在 WSL 中执行：bash /mnt/c/projects/VntApp/scripts/build-android-jni.sh
-# 复用本机已有的 Rust target 与 NDK（默认 /opt/android/android-ndk-r27d），
-# 以及 /opt/vnt-android-target 的硬链接拷贝作为 CARGO_TARGET_DIR 增量缓存，
-# 不安装任何工具链。可用环境变量覆盖：VNT_DIR / APP_DIR / NDK_HOME / TARGET_DIR。
+# 直接从相邻的 jjundot/vnt 源码目录编译 vnt-jni。
+# 工具链需预先安装。可设置 VNT_DIR / APP_DIR / NDK_HOME / TARGET_DIR。
 set -euo pipefail
 
-VNT_DIR="${VNT_DIR:-/mnt/c/projects/vnt}"
-APP_DIR="${APP_DIR:-/mnt/c/projects/VntApp}"
+APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+VNT_DIR="${VNT_DIR:-$APP_DIR/../vnt}"
 NDK_HOME="${NDK_HOME:-/opt/android/android-ndk-r27d}"
-TARGET_DIR="${TARGET_DIR:-/home/ubuntu/vnt-android-target}"
+TARGET_DIR="${TARGET_DIR:-$VNT_DIR/target}"
 TOOLCHAIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+if [[ ! -f "$VNT_DIR/vnt-jni/Cargo.toml" ]]; then
+  echo "找不到 vnt-jni，请将 VNT_DIR 指向 jjundot/vnt 源码目录" >&2
+  exit 1
+fi
 
 build_abi() {
   local target="$1" abi="$2" clang="$3" cargo_env="$4" cc_env="$5" ar_env="$6"

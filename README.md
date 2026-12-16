@@ -1,5 +1,5 @@
 # VNT Android
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/vnt-dev/VntApp)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/jjundot/VntApp)
 
 VNT Android 是 VNT 的原生安卓客户端，用于把手机、电脑和服务器连接到同一个虚拟网络。无论设备位于家庭网络、公司网络还是移动网络，都可以通过虚拟 IP 互相访问，适合远程访问内网服务、设备互联和开发测试。
 
@@ -114,13 +114,31 @@ Android 同一时间通常只能启用一个 VPN 服务。启动 VNT 前，请�
 
 生成的调试安装包位于 `app/build/outputs/apk/debug/`。
 
-推送 tag 后，GitHub Actions 会自动构建并发布三个架构的签名 APK。工作流默认检出 VNT 核心 v2.0.11，应用 `patches/android-tcp-source-nat.patch` 后重新编译 JNI。手动触发时可以指定与补丁兼容的核心版本。
+推送应用标签后，GitHub Actions 默认检出 [jjundot/vnt v2.0.18](https://github.com/jjundot/vnt/tree/v2.0.18)，直接编译 `vnt-jni` 并发布签名 APK。手动触发时可以指定其他兼容的核心标签。Android TCP 源地址转换和 IPv6 优先打洞均由核心提供。
 
-本地构建包含该修复的 JNI 时，先对核心源码应用同一补丁，再将该源码目录作为 `VNT_DIR` 传给 `scripts/build-android-jni.sh`。
+本地构建默认读取相邻的 `../vnt` 仓库，也可以通过 `VNT_DIR` 指定源码目录。请先准备 v2.0.18 源码和 Rust Android 编译目标，并通过 `NDK_HOME` 指定 NDK 路径。
+
+```shell
+# 如果本地还没有核心仓库
+git clone --depth 1 --branch v2.0.18 https://github.com/jjundot/vnt.git ../vnt
+bash scripts/build-android-jni.sh
+./gradlew assembleDebug -PvntCoreTag=v2.0.18
+```
+
+### Android 自动打洞策略
+
+开启 P2P 打洞并留空打洞规则即可使用默认策略。自定义规则仍取双方允许方式的交集。例如 `0.0.0.0/0,IPv6Udp` 只允许 IPv6 UDP，不会回退到 IPv4。保存后请重新连接。
+
+- 双方有可用 IPv6 候选时，优先探测 8 秒。UDP 立即开始，每隔 300 毫秒一轮，最多 20 轮。TCP 在第 1 秒和第 4 秒并行加入，每次超时 3 秒。仅允许 IPv6 TCP 时，首次连接立即发起。没有可用 IPv6 候选时直接进入 IPv4 阶段。
+- 同一对端同时只运行一轮探测，避免双方重复发起协商时叠加流量。最多同时探测两个对端。IPv6 不可达但双方都提供了候选地址时，IPv4 首次尝试会比原来的 2 秒窗口晚约 6 秒，中继仍可用。
+- 任一协议直连成功后，停止对该节点的自动打洞，保留正常心跳。最后一条 IPv6 直连过期或断开时清除该节点的退避记录。如果没有其他直连，下一轮调度从 IPv6 重新开始。已有多条路径时，优先使用已测得往返延迟且丢包率低于 5% 的 IPv6 直连。
+- IPv4 每轮最多尝试 16 个已知 UDP 端点和 2 个已知 TCP 端点。本机处于对称 NAT 时最多启用 4 个辅助 UDP 套接字。对端处于对称 NAT 时，仅对其公网 IPv4 额外尝试最多 20 个预测端口和 30 个随机端口。额外端口由套接字分摊。
+- 应用内所有节点和套接字共享 IPv4 自动打洞限速，每秒最多发起 50 次探测。此限制不包含系统 TCP 重传、心跳或业务流量。主动重试间隔依次为 10 秒、30 秒、1 分钟、5 分钟、15 分钟，之后每 30 分钟一次。调度、对端主动协商和网络状态变化会影响实际时间。
+- 服务器中继在探测期间保持可用。策略按对端独立执行，手机与无 IPv6 的电脑走中继时，仍可与其他手机通过 IPv6 直连。使用 v2.0.18 核心的各端共享此策略，旧版本节点仍按自身策略探测。
 
 ## 相关项目
 
-- VNT 核心项目：<https://github.com/vnt-dev/vnt>
+- VNT 核心项目：<https://github.com/jjundot/vnt>
 
 ## 许可证
 

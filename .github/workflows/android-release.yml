@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       vnt_tag:
-        description: vnt-dev/vnt tag to build (default v2.0.11)
+        description: jjundot/vnt tag to build (default v2.0.18)
         required: false
         type: string
 
@@ -23,8 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VNT_REPOSITORY: vnt-dev/vnt
-  DEFAULT_VNT_TAG: v2.0.11
+  VNT_REPOSITORY: jjundot/vnt
+  DEFAULT_VNT_TAG: v2.0.18
 
 jobs:
   metadata:
@@ -39,7 +39,6 @@ jobs:
       - id: metadata
         name: Validate tags and versions
         env:
-          GH_TOKEN: ${{ github.token }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           INPUT_VNT_TAG: ${{ inputs.vnt_tag }}
         run: |
@@ -56,7 +55,6 @@ jobs:
               exit 2
             }
           done
-          gh release view "$vnt_tag" --repo "$VNT_REPOSITORY" >/dev/null
           version_name="${app_tag#v}"
           {
             echo "app_tag=$app_tag"
@@ -106,7 +104,7 @@ jobs:
       - name: Check out VNT Rust core
         uses: actions/checkout@v5
         with:
-          repository: vnt-dev/vnt
+          repository: ${{ env.VNT_REPOSITORY }}
           ref: refs/tags/${{ needs.metadata.outputs.vnt_tag }}
           path: vnt-core-source
 
@@ -115,14 +113,13 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup target add --toolchain stable aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
-      - name: Build patched vnt-jni
+      - name: Build vnt-jni from the selected VNT tag
         env:
           ABIS: ${{ matrix.abis }}
           RUSTUP_TOOLCHAIN: stable
         run: |
           set -euo pipefail
           sdkmanager "ndk;27.3.13750724"
-          git -C vnt-core-source apply "$PWD/patches/android-tcp-source-nat.patch"
           rm -rf app/src/main/jniLibs
           VNT_DIR="$PWD/vnt-core-source" APP_DIR="$PWD" \
             NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.3.13750724" \
@@ -232,7 +229,7 @@ jobs:
             gh release create "$APP_TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "VNT Android $APP_TAG" \
-              --notes "Built with VNT Rust core and the Android TCP source NAT patch. Upstream: [$VNT_TAG](https://github.com/$VNT_REPOSITORY/releases/tag/$VNT_TAG). Includes a universal APK plus arm64-v8a, armeabi-v7a, and x86_64 APKs."
+              --notes "Built with [jjundot/vnt $VNT_TAG](https://github.com/$VNT_REPOSITORY/tree/$VNT_TAG). The core includes Android TCP source NAT and IPv6-first P2P. Packages include a universal APK plus arm64-v8a, armeabi-v7a, and x86_64 APKs."
           fi
           gh release upload "$APP_TAG" release-assets/*.apk release-assets/*.sha256 \
             --repo "$GITHUB_REPOSITORY" \
