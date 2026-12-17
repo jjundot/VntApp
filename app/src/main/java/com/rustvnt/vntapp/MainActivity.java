@@ -103,7 +103,15 @@ public final class MainActivity extends AppCompatActivity {
             });
 
     private final ActivityResultLauncher<String> notificationPermission = registerForActivityResult(
-            new ActivityResultContracts.RequestPermission(), granted -> { });
+            new ActivityResultContracts.RequestPermission(), granted -> requestLocalNetworkPermissionOnOpen());
+
+    private final ActivityResultLauncher<String> localNetworkPermission = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                NetworkDiagnostics.record("Local network permission granted=" + granted);
+                if (granted) VntVpnService.localNetworkPermissionGranted();
+                else toast("未授予局域网权限，仍可使用中继。");
+                render();
+            });
 
     private final ActivityResultLauncher<ScanOptions> qrScanner = registerForActivityResult(
             new ScanContract(), result -> {
@@ -145,7 +153,17 @@ public final class MainActivity extends AppCompatActivity {
         buildShell();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS);
+        } else {
+            requestLocalNetworkPermissionOnOpen();
         }
+    }
+
+    private void requestLocalNetworkPermissionOnOpen() {
+        if (!VntVpnService.needsLocalNetworkPermission(this)) return;
+        var preferences = getPreferences(MODE_PRIVATE);
+        if (preferences.getBoolean("local_network_permission_requested", false)) return;
+        preferences.edit().putBoolean("local_network_permission_requested", true).apply();
+        localNetworkPermission.launch(VntVpnService.LOCAL_NETWORK_PERMISSION);
     }
 
     @Override protected void onStart() {
@@ -490,6 +508,12 @@ public final class MainActivity extends AppCompatActivity {
                 ? "-" : String.join("\n", current.nat.wifiIpv4()));
         detailRow(card, "本机局域网 UDP 候选", current.nat == null || current.nat.lanUdpCandidates().isEmpty()
                 ? "-" : String.join("\n", current.nat.lanUdpCandidates()));
+        if (VntVpnService.needsLocalNetworkPermission(this)) {
+            Button allowLan = ghost("允许局域网直连");
+            allowLan.setOnClickListener(v ->
+                    localNetworkPermission.launch(VntVpnService.LOCAL_NETWORK_PERMISSION));
+            card.addView(allowLan, top(8));
+        }
         detailRow(card, "隧道监听地址", current.tunnelListenAddresses.isEmpty()
                 ? "-" : String.join("\n", current.tunnelListenAddresses));
         detailRow(card, "设备名称", config.optString("device_name", "-"));
@@ -707,6 +731,7 @@ public final class MainActivity extends AppCompatActivity {
                 case "no_peer_lan_address" -> "未收到可用的对端局域网地址";
                 case "ipv4_blocked_by_policy" -> "打洞规则未启用 IPv4";
                 case "no_compatible_lan_transport" -> "缺少可用的局域网端口或套接字";
+                case "udp_permission_denied" -> "系统拒绝发送局域网 UDP";
                 case "probing" -> "正在探测";
                 case "udp_sent" -> "UDP 已发出，等待确认";
                 case "tcp_attempted" -> "已尝试 TCP，等待确认";

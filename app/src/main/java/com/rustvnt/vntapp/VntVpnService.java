@@ -134,6 +134,20 @@ public final class VntVpnService extends VpnService {
     private String subscriptionInstanceId;
     private volatile boolean runtimeExitReported;
 
+    static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
+
+    static boolean needsLocalNetworkPermission(Context context) {
+        return Build.VERSION.SDK_INT >= 37
+                && context.getApplicationInfo().targetSdkVersion >= 37
+                && ContextCompat.checkSelfPermission(context, LOCAL_NETWORK_PERMISSION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    static void localNetworkPermissionGranted() {
+        VntVpnService service = instance.get();
+        if (service != null) service.networkEvents.post(() -> service.scheduleUnderlayRefresh(false));
+    }
+
     static VntState state() { return state; }
 
     static void setUiVisible(boolean visible) {
@@ -179,6 +193,9 @@ public final class VntVpnService extends VpnService {
         instance = new WeakReference<>(this);
         createNotificationChannel();
         worker = Executors.newSingleThreadScheduledExecutor();
+        NetworkDiagnostics.record("Android API=" + Build.VERSION.SDK_INT
+                + " target SDK=" + getApplicationInfo().targetSdkVersion
+                + " local network permission required=" + needsLocalNetworkPermission(this));
         watchUnderlay();
     }
 
