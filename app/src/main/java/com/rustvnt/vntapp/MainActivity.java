@@ -672,18 +672,6 @@ public final class MainActivity extends AppCompatActivity {
                     : client.keyEqual() == 0 ? textMuted() : RED;
             card.addView(labelValue("加密状态", encryptionLabel(client.keyEqual()), encryptionColor), top(8));
             card.addView(connectionModeView(client), top(8));
-            card.addView(labelValue("延迟", client.rtt() == null ? "-" : client.rtt() + " ms", textBody()), top(8));
-            int lossColor = client.loss() == null ? textMuted()
-                    : client.loss().rate() > 10 ? RED : client.loss().rate() > 5 ? AMBER : GREEN;
-            card.addView(labelValue("丢包率", client.loss() == null ? "-"
-                    : String.format(Locale.US, "%.1f%%", client.loss().rate()), lossColor), top(8));
-            VntApi.Traffic traffic = client.traffic();
-            card.addView(labelValue("上传", traffic == null ? "-"
-                    : bytes(traffic.txBytes()) + "  ·  " + bytes(traffic.txBytesPerSecond()) + "/s",
-                    GREEN), top(8));
-            card.addView(labelValue("下载", traffic == null ? "-"
-                    : bytes(traffic.rxBytes()) + "  ·  " + bytes(traffic.rxBytesPerSecond()) + "/s",
-                    INDIGO), top(8));
             if (client.online()) {
                 TextView details = text("查看详情 ›", 13, true, INDIGO);
                 details.setGravity(Gravity.END);
@@ -705,6 +693,14 @@ public final class MainActivity extends AppCompatActivity {
         if (!client.directEndpoint().isEmpty()) {
             detailRow(content, "当前直连地址", client.directEndpoint());
         }
+        detailRow(content, "延迟", client.rtt() == null ? "-" : client.rtt() + " ms");
+        detailRow(content, "丢包率", client.loss() == null ? "-"
+                : String.format(Locale.US, "%.1f%%", client.loss().rate()));
+        VntApi.Traffic traffic = client.traffic();
+        detailRow(content, "上传", traffic == null ? "-"
+                : bytes(traffic.txBytes()) + "  ·  " + bytes(traffic.txBytesPerSecond()) + "/s");
+        detailRow(content, "下载", traffic == null ? "-"
+                : bytes(traffic.rxBytes()) + "  ·  " + bytes(traffic.rxBytesPerSecond()) + "/s");
         if ("VNT".equals(client.clientType())) {
             List<String> candidates = client.lanUdpCandidates();
             String candidate = candidates.isEmpty() ? "未收到候选" : candidates.get(0);
