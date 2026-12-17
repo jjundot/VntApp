@@ -14,6 +14,7 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.Handler;
 import android.os.Looper;
@@ -71,12 +72,18 @@ public final class VntVpnService extends VpnService {
     private Network underlay;
     private int underlayTransports;
     private Set<String> underlayAddresses = Collections.emptySet();
-    private Set<String> underlayIpv4 = Collections.emptySet();
+    private ConnectivityManager.NetworkCallback wifiCallback;
+    private final Map<Network, Set<String>> wifiAddresses = new HashMap<>();
     private boolean invalidateUnderlayPaths;
     private final Runnable refreshUnderlay = () -> {
         VntApi target = api;
         boolean invalidate = invalidateUnderlayPaths;
-        String wifiIpv4 = (underlayTransports & 1) == 0 ? "" : String.join("\n", underlayIpv4);
+        Set<String> addresses = wifiAddresses.get(underlay);
+        if (addresses == null) {
+            addresses = new HashSet<>();
+            for (Set<String> link : wifiAddresses.values()) addresses.addAll(link);
+        }
+        String wifiIpv4 = String.join("\n", addresses);
         invalidateUnderlayPaths = false;
         if (target == null || worker == null || worker.isShutdown()) return;
         try {
@@ -178,7 +185,6 @@ public final class VntVpnService extends VpnService {
                     underlay = network;
                     underlayTransports = 0;
                     underlayAddresses = Collections.emptySet();
-                    underlayIpv4 = Collections.emptySet();
                     scheduleUnderlayRefresh(replaced);
                 });
             }
@@ -197,18 +203,15 @@ public final class VntVpnService extends VpnService {
 
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties link) {
                 Set<String> addresses = new HashSet<>();
-                Set<String> ipv4 = new HashSet<>();
                 for (LinkAddress address : link.getLinkAddresses()) {
                     String value = address.getAddress().getHostAddress() + "/" + address.getPrefixLength();
                     addresses.add(value);
-                    if (address.getAddress() instanceof java.net.Inet4Address) ipv4.add(value);
                 }
                 networkEvents.post(() -> {
                     if (networkCallback != this || !network.equals(underlay)
                             || addresses.equals(underlayAddresses)) return;
                     boolean lostAddress = !addresses.containsAll(underlayAddresses);
                     underlayAddresses = addresses;
-                    underlayIpv4 = ipv4;
                     scheduleUnderlayRefresh(lostAddress);
                 });
             }
@@ -218,19 +221,58 @@ public final class VntVpnService extends VpnService {
                     if (networkCallback != this || !network.equals(underlay)) return;
                     underlay = null;
                     underlayAddresses = Collections.emptySet();
-                    underlayIpv4 = Collections.emptySet();
                     scheduleUnderlayRefresh(true);
                 });
             }
         };
+        watchPhysicalWifi();
         networkCallback = callback;
         try {
-            // VntApp excludes its own UID from the VPN, so its default
-            // network is the transport used by the native tunnel sockets.
+            // The default callback detects handovers. Physical Wi-Fi candidates
+            // come from the separate NOT_VPN callback.
             connectivity.registerDefaultNetworkCallback(callback);
         } catch (RuntimeException error) {
             networkCallback = null;
             Log.w("VntVpnService", "Unable to watch the underlying network", error);
+        }
+    }
+
+    private void watchPhysicalWifi() {
+        NetworkRequest request = new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build();
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onLinkPropertiesChanged(Network network, LinkProperties link) {
+                Set<String> addresses = new HashSet<>();
+                for (LinkAddress address : link.getLinkAddresses()) {
+                    if (address.getAddress() instanceof java.net.Inet4Address) {
+                        addresses.add(address.getAddress().getHostAddress() + "/" + address.getPrefixLength());
+                    }
+                }
+                networkEvents.post(() -> {
+                    if (wifiCallback != this) return;
+                    Set<String> previous = wifiAddresses.put(network, addresses);
+                    if (!addresses.equals(previous)) {
+                        scheduleUnderlayRefresh(previous != null && !addresses.containsAll(previous));
+                    }
+                });
+            }
+
+            @Override public void onLost(Network network) {
+                networkEvents.post(() -> {
+                    if (wifiCallback == this && wifiAddresses.remove(network) != null) {
+                        scheduleUnderlayRefresh(true);
+                    }
+                });
+            }
+        };
+        wifiCallback = callback;
+        try {
+            connectivity.registerNetworkCallback(request, callback);
+        } catch (RuntimeException error) {
+            wifiCallback = null;
+            Log.w("VntVpnService", "Unable to watch physical Wi-Fi", error);
         }
     }
 
@@ -243,7 +285,11 @@ public final class VntVpnService extends VpnService {
     private void stopWatchingUnderlay() {
         ConnectivityManager.NetworkCallback callback = networkCallback;
         networkCallback = null;
+        ConnectivityManager.NetworkCallback wifi = wifiCallback;
+        wifiCallback = null;
+        wifiAddresses.clear();
         networkEvents.removeCallbacksAndMessages(null);
+        if (wifi != null) connectivity.unregisterNetworkCallback(wifi);
         if (callback != null) {
             connectivity.unregisterNetworkCallback(callback);
         }

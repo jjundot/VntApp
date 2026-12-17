@@ -603,25 +603,6 @@ public final class MainActivity extends AppCompatActivity {
             int modeColor = !client.online() ? textMuted()
                     : client.direct() ? GREEN : client.routeMetric() != null ? INDIGO : AMBER;
             card.addView(labelValue("连接模式", mode, modeColor), top(8));
-            if (client.online() && "VNT".equals(client.clientType())) {
-                detailRow(card, "对端局域网 UDP 候选", client.lanUdpCandidates().isEmpty()
-                        ? "未收到候选" : String.join("\n", client.lanUdpCandidates()));
-                if (!client.directEndpoint().isEmpty()) {
-                    detailRow(card, "当前直连地址", client.directEndpoint());
-                }
-                VntApi.LanProbe probe = client.lanProbe();
-                String probeResult = probe == null ? "暂无探测记录" : switch (probe.status()) {
-                    case "probing" -> "正在探测";
-                    case "udp_sent" -> "UDP 已发出，等待确认";
-                    case "tcp_attempted" -> "已尝试 TCP，等待确认";
-                    case "unconfirmed" -> "本轮结束，未确认直连";
-                    case "no_probe_sent" -> "UDP 未能发出";
-                    case "confirmed" -> "局域网握手已确认";
-                    default -> probe.status();
-                };
-                detailRow(card, "局域网探测结果", probe == null || probe.endpoint().isEmpty()
-                        ? probeResult : probeResult + " · " + probe.endpoint());
-            }
             card.addView(labelValue("延迟", client.rtt() == null ? "-" : client.rtt() + " ms", textBody()), top(8));
             int lossColor = client.loss() == null ? textMuted()
                     : client.loss().rate() > 10 ? RED : client.loss().rate() > 5 ? AMBER : GREEN;
@@ -634,8 +615,67 @@ public final class MainActivity extends AppCompatActivity {
             card.addView(labelValue("下载", traffic == null ? "-"
                     : bytes(traffic.rxBytes()) + "  ·  " + bytes(traffic.rxBytesPerSecond()) + "/s",
                     INDIGO), top(8));
+            if (client.online()) {
+                TextView details = text("查看详情 ›", 13, true, INDIGO);
+                details.setGravity(Gravity.END);
+                card.addView(details, top(10));
+                card.setOnClickListener(v -> showPeerDetails(client));
+                card.setFocusable(true);
+            }
             pageHost.addView(card, top(12));
         }
+    }
+
+    private void showPeerDetails(VntApi.ClientInfo client) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = column();
+        content.setPadding(dp(20), dp(4), dp(20), dp(12));
+        scroll.addView(content);
+        detailRow(content, "虚拟 IP", client.ip());
+        detailRow(content, "连接模式", connectionMode(client));
+        if (!client.directEndpoint().isEmpty()) {
+            detailRow(content, "当前直连地址", client.directEndpoint());
+        }
+        if ("VNT".equals(client.clientType())) {
+            List<String> candidates = client.lanUdpCandidates();
+            if (candidates.size() > 1) {
+                Button toggle = new Button(this);
+                String collapsed = "对端局域网 UDP 候选 · " + candidates.size() + " 条 · 展开";
+                toggle.setText(collapsed);
+                content.addView(toggle, top(8));
+                TextView list = text(String.join("\n", candidates), 13, false, textStrong());
+                list.setTypeface(Typeface.MONOSPACE);
+                list.setTextIsSelectable(true);
+                list.setVisibility(View.GONE);
+                content.addView(list, top(4));
+                toggle.setOnClickListener(v -> {
+                    boolean expand = list.getVisibility() != View.VISIBLE;
+                    list.setVisibility(expand ? View.VISIBLE : View.GONE);
+                    toggle.setText(expand ? "对端局域网 UDP 候选 · 收起" : collapsed);
+                });
+            } else {
+                detailRow(content, "对端局域网 UDP 候选",
+                        candidates.isEmpty() ? "未收到候选" : candidates.get(0));
+            }
+
+            VntApi.LanProbe probe = client.lanProbe();
+            String result = probe == null ? "暂无探测记录" : switch (probe.status()) {
+                case "probing" -> "正在探测";
+                case "udp_sent" -> "UDP 已发出，等待确认";
+                case "tcp_attempted" -> "已尝试 TCP，等待确认";
+                case "unconfirmed" -> "本轮结束，未确认直连";
+                case "no_probe_sent" -> "UDP 未能发出";
+                case "confirmed" -> "局域网握手已确认";
+                default -> probe.status();
+            };
+            detailRow(content, "局域网探测结果", probe == null || probe.endpoint().isEmpty()
+                    ? result : result + " · " + probe.endpoint());
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(client.name().isEmpty() ? "设备详情" : client.name())
+                .setView(scroll)
+                .setPositiveButton("关闭", null)
+                .show();
     }
 
     private void routes(VntState current) {
