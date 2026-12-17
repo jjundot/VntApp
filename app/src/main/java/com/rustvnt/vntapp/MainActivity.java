@@ -435,7 +435,18 @@ public final class MainActivity extends AppCompatActivity {
         pageHost.addView(startCard, top(16));
 
         sectionTitle("实例概览");
-        Button export = ghost("导出诊断日志");
+        if (current.status == VntState.Status.STOPPED) empty("暂无运行中的组网，请在上方选择配置启动");
+        else instanceCard(current);
+        if (current.status == VntState.Status.RUNNING) {
+            networkDetail(current);
+            serverList(current);
+        }
+
+        Button export = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        export.setText("导出诊断日志");
+        export.setTextSize(12);
+        export.setTextColor(textMuted());
+        export.setMinimumHeight(dp(48));
         export.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("导出诊断日志")
                 .setMessage("日志包含本机和对端 IP 地址及端口，可在保存后查看。")
@@ -443,13 +454,10 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton("保存", (dialog, which) ->
                         diagnosticDocument.launch("VNT-network-" + System.currentTimeMillis() + ".txt"))
                 .show());
-        pageHost.addView(export, top(8));
-        if (current.status == VntState.Status.STOPPED) empty("暂无运行中的组网，请在上方选择配置启动");
-        else instanceCard(current);
-        if (current.status == VntState.Status.RUNNING) {
-            networkDetail(current);
-            serverList(current);
-        }
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exportParams.gravity = Gravity.END;
+        pageHost.addView(export, exportParams);
     }
 
     private void networkDetail(VntState current) {
