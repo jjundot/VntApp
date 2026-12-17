@@ -18,6 +18,9 @@ import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -72,8 +75,8 @@ public final class MainActivity extends AppCompatActivity {
     private static final int GREEN = Color.rgb(22, 163, 74);
     private static final int RED = Color.rgb(220, 38, 38);
     private static final int AMBER = Color.rgb(217, 119, 6);
-    private static final String LATEST_RELEASE_API =
-            "https://api.github.com/repos/vnt-dev/VntApp/releases/latest";
+    private static final String APP_RELEASES = "https://github.com/jjundot/VntApp/releases";
+    private static final String UPDATE_METADATA_URL = APP_RELEASES + "/latest/download/android-update.json";
 
     private DrawerLayout drawer;
     private LinearLayout pageHost;
@@ -504,10 +507,9 @@ public final class MainActivity extends AppCompatActivity {
         });
         detailRow(card, "UDP 公网映射", current.nat == null || current.nat.udpStunMapping().isEmpty()
                 ? "-" : current.nat.udpStunMapping());
-        detailRow(card, "Wi‑Fi IPv4 / 前缀", current.nat == null || current.nat.wifiIpv4().isEmpty()
-                ? "-" : String.join("\n", current.nat.wifiIpv4()));
-        detailRow(card, "本机局域网 UDP 候选", current.nat == null || current.nat.lanUdpCandidates().isEmpty()
-                ? "-" : String.join("\n", current.nat.lanUdpCandidates()));
+        detailRow(card, "局域网 IP / 掩码", current.localAddress == null
+                ? "-" : current.localAddress.address() + " / " + current.localAddress.subnetMask());
+        detailRow(card, "本机局域网 UDP 候选", current.primaryLanUdpCandidate());
         if (VntVpnService.needsLocalNetworkPermission(this)) {
             Button allowLan = ghost("允许局域网直连");
             allowLan.setOnClickListener(v ->
@@ -664,13 +666,12 @@ public final class MainActivity extends AppCompatActivity {
             head.addView(chip(client.online() ? "在线" : "离线", client.online() ? GREEN : textMuted(),
                     client.online() ? colorWithAlpha(GREEN, 25) : bgChip()));
             card.addView(head);
-            String mode = connectionMode(client);
             card.addView(labelValue("版本", client.version().isEmpty() ? "-" : client.version(), textBody()), top(10));
             int encryptionColor = client.keyEqual() == 1 ? GREEN
                     : client.keyEqual() == 2 ? AMBER
                     : client.keyEqual() == 0 ? textMuted() : RED;
             card.addView(labelValue("加密状态", encryptionLabel(client.keyEqual()), encryptionColor), top(8));
-            card.addView(labelValue("连接模式", mode, connectionModeColor(client)), top(8));
+            card.addView(connectionModeView(client), top(8));
             card.addView(labelValue("延迟", client.rtt() == null ? "-" : client.rtt() + " ms", textBody()), top(8));
             int lossColor = client.loss() == null ? textMuted()
                     : client.loss().rate() > 10 ? RED : client.loss().rate() > 5 ? AMBER : GREEN;
@@ -700,31 +701,17 @@ public final class MainActivity extends AppCompatActivity {
         content.setPadding(dp(20), dp(4), dp(20), dp(12));
         scroll.addView(content);
         detailRow(content, "虚拟 IP", client.ip());
-        content.addView(labelValue("连接模式", connectionMode(client), connectionModeColor(client)), top(8));
+        content.addView(connectionModeView(client), top(8));
         if (!client.directEndpoint().isEmpty()) {
             detailRow(content, "当前直连地址", client.directEndpoint());
         }
         if ("VNT".equals(client.clientType())) {
             List<String> candidates = client.lanUdpCandidates();
-            if (candidates.size() > 1) {
-                Button toggle = new Button(this);
-                String collapsed = "对端局域网 UDP 候选 · " + candidates.size() + " 条 · 展开";
-                toggle.setText(collapsed);
-                content.addView(toggle, top(8));
-                TextView list = text(String.join("\n", candidates), 13, false, textStrong());
-                list.setTypeface(Typeface.MONOSPACE);
-                list.setTextIsSelectable(true);
-                list.setVisibility(View.GONE);
-                content.addView(list, top(4));
-                toggle.setOnClickListener(v -> {
-                    boolean expand = list.getVisibility() != View.VISIBLE;
-                    list.setVisibility(expand ? View.VISIBLE : View.GONE);
-                    toggle.setText(expand ? "对端局域网 UDP 候选 · 收起" : collapsed);
-                });
-            } else {
-                detailRow(content, "对端局域网 UDP 候选",
-                        candidates.isEmpty() ? "未收到候选" : candidates.get(0));
+            String candidate = candidates.isEmpty() ? "未收到候选" : candidates.get(0);
+            if (candidates.contains(client.directEndpoint())) {
+                candidate = client.directEndpoint();
             }
+            detailRow(content, "对端局域网 UDP 候选", candidate);
 
             VntApi.LanProbe probe = client.lanProbe();
             String result = probe == null ? "暂无探测记录" : switch (probe.status()) {
@@ -887,12 +874,17 @@ public final class MainActivity extends AppCompatActivity {
         updateExecutor.execute(() -> {
             HttpURLConnection connection = null;
             try {
-                connection = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
+                connection = (HttpURLConnection) new URL(UPDATE_METADATA_URL).openConnection();
                 connection.setConnectTimeout(10_000);
                 connection.setReadTimeout(10_000);
-                connection.setRequestProperty("Accept", "application/vnd.github+json");
+                connection.setUseCaches(false);
+                connection.setRequestProperty("Cache-Control", "no-cache");
+                connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("User-Agent", "VNT-Android");
                 int statusCode = connection.getResponseCode();
+                if (statusCode == HttpURLConnection.HTTP_NOT_FOUND) {
+                    throw new IllegalStateException("最新发布尚未提供更新信息");
+                }
                 if (statusCode != HttpURLConnection.HTTP_OK) {
                     throw new IllegalStateException("GitHub 返回 HTTP " + statusCode);
                 }
@@ -906,14 +898,14 @@ public final class MainActivity extends AppCompatActivity {
                 }
 
                 JSONObject release = new JSONObject(response.toString());
-                String latestVersion = normalizeVersion(release.optString("tag_name"));
-                String releaseUrl = release.optString("html_url");
-                if (latestVersion.isEmpty() || releaseUrl.isEmpty()) {
-                    throw new IllegalStateException("最新版本信息不完整");
+                String tag = release.getString("tag");
+                long latestCode = release.getLong("versionCode");
+                if (!tag.matches("[A-Za-z0-9][A-Za-z0-9._-]*") || latestCode <= 0) {
+                    throw new IllegalStateException("最新版本信息无效");
                 }
-                boolean hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
-                runOnUiThread(() -> showUpdateResult(button, currentVersion, latestVersion,
-                        releaseUrl, hasUpdate));
+                long installedCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+                        getPackageManager().getPackageInfo(getPackageName(), 0));
+                runOnUiThread(() -> showUpdateResult(button, currentVersion, installedCode, tag, latestCode));
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -926,16 +918,18 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void showUpdateResult(Button button, String currentVersion, String latestVersion,
-                                  String releaseUrl, boolean hasUpdate) {
+    private void showUpdateResult(Button button, String currentVersion, long installedCode,
+                                  String tag, long latestCode) {
         if (isFinishing() || isDestroyed()) return;
         resetUpdateButton(button);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this);
-        if (hasUpdate) {
+        if (latestCode > installedCode) {
+            String latestVersion = normalizeVersion(tag);
             dialog.setTitle("发现新版本 v" + latestVersion)
-                    .setMessage("当前版本：v" + currentVersion + "\n最新版本：v" + latestVersion)
+                    .setMessage("当前版本：v" + currentVersion + "（构建 " + installedCode + "）"
+                            + "\n最新版本：v" + latestVersion + "（构建 " + latestCode + "）")
                     .setNegativeButton("稍后", null)
-                    .setPositiveButton("前往下载", (ignored, which) -> openUrl(releaseUrl));
+                    .setPositiveButton("前往下载", (ignored, which) -> openUrl(APP_RELEASES + "/tag/" + tag));
         } else {
             dialog.setTitle("已是最新版本")
                     .setMessage("当前版本：v" + currentVersion)
@@ -978,22 +972,6 @@ public final class MainActivity extends AppCompatActivity {
             return normalized.substring(1);
         }
         return normalized;
-    }
-
-    private static int compareVersions(String candidate, String current) {
-        String[] candidateParts = normalizeVersion(candidate).split("[-+]", 2)[0].split("\\.");
-        String[] currentParts = normalizeVersion(current).split("[-+]", 2)[0].split("\\.");
-        int length = Math.max(candidateParts.length, currentParts.length);
-        try {
-            for (int i = 0; i < length; i++) {
-                int candidatePart = i < candidateParts.length ? Integer.parseInt(candidateParts[i]) : 0;
-                int currentPart = i < currentParts.length ? Integer.parseInt(currentParts[i]) : 0;
-                if (candidatePart != currentPart) return Integer.compare(candidatePart, currentPart);
-            }
-            return 0;
-        } catch (NumberFormatException ignored) {
-            return normalizeVersion(candidate).equalsIgnoreCase(normalizeVersion(current)) ? 0 : 1;
-        }
     }
 
     private void editProfile(VntConfigStore.Profile existing) {
@@ -1982,7 +1960,17 @@ public final class MainActivity extends AppCompatActivity {
         if (!client.online()) return textMuted();
         Integer metric = client.routeMetric();
         if (metric == null) return AMBER;
-        return metric == 1 ? GREEN : INDIGO;
+        return metric == 1 ? (dark ? Color.rgb(74, 222, 128) : Color.rgb(21, 128, 61)) : INDIGO;
+    }
+
+    private TextView connectionModeView(VntApi.ClientInfo client) {
+        String prefix = "连接模式:  ";
+        SpannableString content = new SpannableString(prefix + connectionMode(client));
+        content.setSpan(new ForegroundColorSpan(connectionModeColor(client)),
+                prefix.length(), content.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView view = text("", 13, false, textMuted());
+        view.setText(content);
+        return view;
     }
 
     private static String bytes(long value) {

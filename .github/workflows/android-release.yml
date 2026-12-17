@@ -241,6 +241,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TAG: ${{ needs.metadata.outputs.app_tag }}
           VNT_TAG: ${{ needs.metadata.outputs.vnt_tag }}
+          VERSION_CODE: ${{ needs.metadata.outputs.version_code }}
         run: |
           set -euo pipefail
           find release-assets -maxdepth 1 -type f -print
@@ -251,6 +252,11 @@ jobs:
               --notes "Built with [jjundot/vnt $VNT_TAG](https://github.com/$VNT_REPOSITORY/tree/$VNT_TAG). The core includes Android TCP source NAT and IPv6-first P2P. Packages include a universal APK plus arm64-v8a, armeabi-v7a, and x86_64 APKs."
           fi
           gh release upload "$APP_TAG" release-assets/*.apk release-assets/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+          jq -n --arg tag "$APP_TAG" --argjson versionCode "$VERSION_CODE" \
+            '{tag: $tag, versionCode: $versionCode}' > "$RUNNER_TEMP/android-update.json"
+          gh release upload "$APP_TAG" "$RUNNER_TEMP/android-update.json" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
 

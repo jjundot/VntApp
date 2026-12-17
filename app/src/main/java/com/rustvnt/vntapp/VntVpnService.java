@@ -807,7 +807,30 @@ public final class VntVpnService extends VpnService {
         VntApi.NetworkInfo network = api.getNetwork();
         List<String> tunnelListenAddresses = api.getTunnelListenAddresses();
         return new VntState(VntState.Status.RUNNING, id, name, ip,
-                "", activeAllowIkev2, clients, servers, routes, nat, network, tunnelListenAddresses);
+                "", activeAllowIkev2, clients, servers, routes, nat, network, tunnelListenAddresses,
+                activeLocalAddress());
+    }
+
+    private VntState.LocalAddress activeLocalAddress() {
+        if (connectivity == null) return null;
+        // The app is excluded from its own VPN, so its default network is the physical underlay.
+        Network active = connectivity.getActiveNetwork();
+        if (active == null) return null;
+        NetworkCapabilities caps = connectivity.getNetworkCapabilities(active);
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return null;
+        LinkProperties link = connectivity.getLinkProperties(active);
+        if (link == null) return null;
+        VntState.LocalAddress ipv6 = null;
+        for (LinkAddress linkAddress : link.getLinkAddresses()) {
+            java.net.InetAddress address = linkAddress.getAddress();
+            if (address instanceof java.net.Inet4Address) {
+                return new VntState.LocalAddress(address.getHostAddress(), linkAddress.getPrefixLength(), true);
+            }
+            if (ipv6 == null && !address.isLinkLocalAddress() && !address.isLoopbackAddress()) {
+                ipv6 = new VntState.LocalAddress(address.getHostAddress(), linkAddress.getPrefixLength(), false);
+            }
+        }
+        return ipv6;
     }
 
     private synchronized List<VntApi.ClientInfo> withTrafficSpeeds(List<VntApi.ClientInfo> clients) {
