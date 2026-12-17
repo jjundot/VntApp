@@ -9,7 +9,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.VpnService;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -29,8 +36,10 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -56,6 +65,26 @@ public final class VntVpnService extends VpnService {
     private ScheduledFuture<?> refreshTask;
     private volatile VntNetwork network;
     private volatile VntApi api;
+    private final Handler networkEvents = new Handler(Looper.getMainLooper());
+    private ConnectivityManager connectivity;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private Network underlay;
+    private int underlayTransports;
+    private Set<String> underlayAddresses = Collections.emptySet();
+    private boolean invalidateUnderlayPaths;
+    private final Runnable refreshUnderlay = () -> {
+        VntApi target = api;
+        boolean invalidate = invalidateUnderlayPaths;
+        invalidateUnderlayPaths = false;
+        if (target == null || worker == null || worker.isShutdown()) return;
+        try {
+            worker.execute(() -> {
+                if (api == target) target.notifyUnderlayChanged(invalidate);
+            });
+        } catch (RejectedExecutionException ignored) {
+            // The service stopped between the check and submission.
+        }
+    };
     /** 当前 VPN 接口使用的 CIDR；快照未携带固定 IP 时沿用（监听线程内使用） */
     private volatile String establishedCidr;
     /** 是否持有 TUN 设备（无网卡模式下运行期变更不走接口重建） */
@@ -133,6 +162,83 @@ public final class VntVpnService extends VpnService {
         instance = new WeakReference<>(this);
         createNotificationChannel();
         worker = Executors.newSingleThreadScheduledExecutor();
+        watchUnderlay();
+    }
+
+    private void watchUnderlay() {
+        connectivity = getSystemService(ConnectivityManager.class);
+        if (connectivity == null) return;
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                networkEvents.post(() -> {
+                    if (networkCallback != this || network.equals(underlay)) return;
+                    boolean replaced = underlay != null;
+                    underlay = network;
+                    underlayTransports = 0;
+                    underlayAddresses = Collections.emptySet();
+                    scheduleUnderlayRefresh(replaced);
+                });
+            }
+
+            @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                int transports = (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? 1 : 0)
+                        | (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 2 : 0);
+                networkEvents.post(() -> {
+                    if (networkCallback != this || !network.equals(underlay)
+                            || transports == underlayTransports) return;
+                    boolean changed = underlayTransports != 0;
+                    underlayTransports = transports;
+                    if (changed) scheduleUnderlayRefresh(true);
+                });
+            }
+
+            @Override public void onLinkPropertiesChanged(Network network, LinkProperties link) {
+                Set<String> addresses = new HashSet<>();
+                for (LinkAddress address : link.getLinkAddresses()) {
+                    addresses.add(address.getAddress().getHostAddress());
+                }
+                networkEvents.post(() -> {
+                    if (networkCallback != this || !network.equals(underlay)
+                            || addresses.equals(underlayAddresses)) return;
+                    boolean lostAddress = !addresses.containsAll(underlayAddresses);
+                    underlayAddresses = addresses;
+                    scheduleUnderlayRefresh(lostAddress);
+                });
+            }
+
+            @Override public void onLost(Network network) {
+                networkEvents.post(() -> {
+                    if (networkCallback != this || !network.equals(underlay)) return;
+                    underlay = null;
+                    underlayAddresses = Collections.emptySet();
+                    scheduleUnderlayRefresh(true);
+                });
+            }
+        };
+        networkCallback = callback;
+        try {
+            // VntApp excludes its own UID from the VPN, so its default
+            // network is the transport used by the native tunnel sockets.
+            connectivity.registerDefaultNetworkCallback(callback);
+        } catch (RuntimeException error) {
+            networkCallback = null;
+            Log.w("VntVpnService", "Unable to watch the underlying network", error);
+        }
+    }
+
+    private void scheduleUnderlayRefresh(boolean invalidatePaths) {
+        invalidateUnderlayPaths |= invalidatePaths;
+        networkEvents.removeCallbacks(refreshUnderlay);
+        networkEvents.postDelayed(refreshUnderlay, 350);
+    }
+
+    private void stopWatchingUnderlay() {
+        ConnectivityManager.NetworkCallback callback = networkCallback;
+        networkCallback = null;
+        networkEvents.removeCallbacksAndMessages(null);
+        if (callback != null) {
+            connectivity.unregisterNetworkCallback(callback);
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -829,6 +935,7 @@ public final class VntVpnService extends VpnService {
     @Override public void onRevoke() { shutdown(); }
 
     @Override public void onDestroy() {
+        stopWatchingUnderlay();
         cleanupNative();
         if (instance.get() == this) instance.clear();
         if (worker != null) worker.shutdownNow();

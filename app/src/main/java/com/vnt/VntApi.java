@@ -125,6 +125,12 @@ public final class VntApi {
         return error instanceof VntException ? (VntException) error : new VntException(action + "失败", error);
     }
 
+    public void notifyUnderlayChanged(boolean invalidatePaths) {
+        nativeNotifyUnderlayChanged(handle, invalidatePaths);
+    }
+
+    private static native void nativeNotifyUnderlayChanged(long handle, boolean invalidatePaths);
+
     private static native String nativeGetClientList(long handle);
     private static native String nativeGetNetwork(long handle);
     private static native String nativeGetNatInfo(long handle);
