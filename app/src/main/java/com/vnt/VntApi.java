@@ -61,7 +61,9 @@ public final class VntApi {
             for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
             return new NatInfo(item.getString("nat_type"), ips,
                     item.isNull("ipv6") ? null : item.getString("ipv6"),
-                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")));
+                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")),
+                    item.optString("udp_stun_state", ""),
+                    item.isNull("udp_stun_mapping") ? "" : item.optString("udp_stun_mapping", ""));
         } catch (Exception error) { throw wrap("读取 NAT 信息", error); }
     }
 
@@ -121,7 +123,9 @@ public final class VntApi {
             for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
             return new NatInfo(item.getString("nat_type"), ips,
                     item.isNull("ipv6") ? null : item.getString("ipv6"),
-                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")));
+                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")),
+                    item.optString("udp_stun_state", ""),
+                    item.isNull("udp_stun_mapping") ? "" : item.optString("udp_stun_mapping", ""));
         } catch (Exception error) { throw wrap("读取对端 NAT 信息", error); }
     }
 
@@ -160,7 +164,7 @@ public final class VntApi {
 
     public record NetworkInfo(String ip, int prefixLen, String gateway, String broadcast) {}
     public record NatInfo(String type, List<String> publicIps, String ipv6,
-                          List<String> wifiIpv4, List<String> lanUdpCandidates) {}
+                          List<String> wifiIpv4, List<String> lanUdpCandidates, String udpStunState, String udpStunMapping) {}
     public record LanProbe(String status, String endpoint) {}
     public record ServerInfo(String address, boolean connected, Integer rtt, String version) {}
     public record PacketLoss(long sent, long received, double rate) {}

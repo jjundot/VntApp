@@ -440,6 +440,19 @@ public final class MainActivity extends AppCompatActivity {
         detailRow(card, "MTU", String.valueOf(config.optInt("mtu", 1380)));
         detailRow(card, "NAT 类型", current.nat == null ? "-" : current.nat.type());
         detailRow(card, "Public IPv6", current.nat == null || current.nat.ipv6() == null ? "-" : current.nat.ipv6());
+        String udpStun = current.nat == null ? "" : current.nat.udpStunState();
+        detailRow(card, "UDP STUN（IPv4）", switch (udpStun) {
+            case "success" -> "成功";
+            case "waiting" -> "等待响应";
+            case "dns_failed" -> "失败 · 无法解析服务器";
+            case "send_failed" -> "失败 · UDP 无法发送";
+            case "timeout" -> "失败 · 响应超时";
+            case "symmetric" -> "未探测 · 对称 NAT";
+            case "disabled" -> "未探测 · P2P 已关闭";
+            default -> "尚未探测";
+        });
+        detailRow(card, "UDP 公网映射", current.nat == null || current.nat.udpStunMapping().isEmpty()
+                ? "-" : current.nat.udpStunMapping());
         detailRow(card, "Wi‑Fi IPv4 / 前缀", current.nat == null || current.nat.wifiIpv4().isEmpty()
                 ? "-" : String.join("\n", current.nat.wifiIpv4()));
         detailRow(card, "本机局域网 UDP 候选", current.nat == null || current.nat.lanUdpCandidates().isEmpty()
