@@ -106,7 +106,8 @@ final class VntConfigStore {
             }
             String title = name == null || name.trim().isEmpty() ? "订阅配置" : name.trim();
             String id = existing == null ? UUID.randomUUID().toString() : existing.id;
-            return new Profile(id, title, "{}", MODE_SUBSCRIPTION, value,
+            return new Profile(id, title, existing != null && existing.isSubscription() ? existing.json : "{}",
+                    MODE_SUBSCRIPTION, value,
                     existing == null ? VpnDnsSettings.DEFAULT : existing.dns);
         }
 
@@ -235,8 +236,10 @@ final class VntConfigStore {
                         .put("vpn_dns_servers", dns.customServers);
                 if (isSubscription()) {
                     value.put("subscription", subscription);
+                    value.put("allow_client_relay", config().optBoolean("allow_client_relay"));
+                } else {
+                    value.put("json", json);
                 }
-                value.put("json", json);
                 return value;
             }
             catch (Exception impossible) { return new JSONObject(); }
@@ -244,8 +247,12 @@ final class VntConfigStore {
 
         static Profile fromStorage(JSONObject value) {
             String mode = value.optString("mode", MODE_MANUAL);
+            String json = value.optString("json", "{}");
+            if (MODE_SUBSCRIPTION.equals(mode) && value.has("allow_client_relay")) {
+                json = value.optBoolean("allow_client_relay") ? "{\"allow_client_relay\":true}" : "{}";
+            }
             return new Profile(value.optString("id"), value.optString("name"),
-                    value.optString("json", "{}"), mode, value.optString("subscription"),
+                    json, mode, value.optString("subscription"),
                     new VpnDnsSettings(value.optBoolean("vpn_dns_enabled", true),
                             value.optString("vpn_dns_servers", "")));
         }

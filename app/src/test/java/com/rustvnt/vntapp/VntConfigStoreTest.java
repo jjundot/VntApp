@@ -39,6 +39,15 @@ public class VntConfigStoreTest {
         org.junit.Assert.assertFalse(updated.toStorage().has("json"));
     }
 
+    @Test public void subscriptionRelaySettingRoundTripsWithoutSavingRemoteConfig() throws Exception {
+        VntConfigStore.Profile profile = VntConfigStore.Profile.createSubscription(
+                "name", "vnt2://join/2/example", null).withClientRelay(true);
+        JSONObject stored = profile.toStorage();
+        org.junit.Assert.assertFalse(stored.has("json"));
+        assertTrue(VntConfigStore.Profile.fromStorage(stored)
+                .config().optBoolean("allow_client_relay"));
+    }
+
     @Test public void allowsOneServerWithoutExplicitIp() throws Exception {
         validate("quic://vpn.example.com:29872", "");
     }
