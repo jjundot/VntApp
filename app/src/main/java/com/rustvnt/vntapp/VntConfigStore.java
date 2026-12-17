@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
@@ -211,6 +212,11 @@ final class VntConfigStore {
 
         Profile withId(String existingId) { return new Profile(existingId, name, json, mode, subscription, dns); }
 
+        Profile withClientRelay(boolean enabled) throws JSONException {
+            JSONObject config = config().put("allow_client_relay", enabled);
+            return new Profile(id, name, config.toString(), mode, subscription, dns);
+        }
+
         Profile withDns(VpnDnsSettings settings) {
             settings.servers(); // Validate before persisting an enabled configuration.
             return new Profile(id, name, json, mode, subscription, settings);
@@ -229,9 +235,8 @@ final class VntConfigStore {
                         .put("vpn_dns_servers", dns.customServers);
                 if (isSubscription()) {
                     value.put("subscription", subscription);
-                } else {
-                    value.put("json", json);
                 }
+                value.put("json", json);
                 return value;
             }
             catch (Exception impossible) { return new JSONObject(); }

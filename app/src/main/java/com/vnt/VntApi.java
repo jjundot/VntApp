@@ -36,7 +36,8 @@ public final class VntApi {
                         traffic == null ? null : new Traffic(
                                 traffic.getLong("tx_bytes"), traffic.getLong("rx_bytes"), 0, 0),
                         item.isNull("direct_endpoint") ? "" : item.optString("direct_endpoint", ""), strings(item.optJSONArray("lan_udp_candidates")),
-                        readLanProbe(item.optJSONObject("lan_probe"))));
+                        readLanProbe(item.optJSONObject("lan_probe")),
+                        item.isNull("relay_next_hop") ? "" : item.optString("relay_next_hop", "")));
             }
             return result;
         } catch (Exception error) { throw wrap("读取设备列表", error); }
@@ -168,7 +169,7 @@ public final class VntApi {
     public record ClientInfo(String ip, String name, String version, String clientType, boolean online, boolean direct,
                              String routeProtocol, Integer routeMetric, Integer rtt, int keyEqual,
                              PacketLoss loss, Traffic traffic, String directEndpoint,
-                             List<String> lanUdpCandidates, LanProbe lanProbe) {}
+                             List<String> lanUdpCandidates, LanProbe lanProbe, String relayNextHop) {}
     public record RouteDetail(String key, String protocol, int metric, int rtt) {}
     public record RouteInfo(String ip, List<RouteDetail> routes) {}
 }

@@ -994,6 +994,8 @@ public final class MainActivity extends AppCompatActivity {
                 "例如：10.26.0.2/24", "设置固定的本机虚拟 IPv4 地址和组网前缀。无服务器或多服务器时必填；单服务器可留空由服务端分配。填写 IPv4 或 CIDR；纯 IPv4 默认 /24，不能填写网段地址或广播地址。");
 
         LinearLayout connect = section(form, "连接与打洞", false);
+        CheckBox clientRelay = toggle(connect, "作为客户端中继", "允许其他 VNT 设备经本机转发流量",
+                "默认关闭。启用后可能消耗本机网络流量。", config.optBoolean("allow_client_relay"));
         ListInput turns = new ListInput(connect, "优先中转规则", "例如：10.26.0.0/24,10.26.0.2",
                 "＋ 添加中转规则", toList(config.optJSONArray("turn")),
                 "指定目标虚拟 IP 或网段优先经过哪个节点。格式：目标IP或CIDR,中转虚拟IP；填写网关 IP 时强制走服务器中继。");
@@ -1160,6 +1162,8 @@ public final class MainActivity extends AppCompatActivity {
         subscriptionPreview.setVisibility(View.GONE);
         subscriptionSection.addView(subscriptionPreview, top(10));
         LinearLayout subNetwork = section(subscriptionForm, "网络设置", false);
+        CheckBox clientRelaySub = toggle(subNetwork, "作为客户端中继", "允许其他 VNT 设备经本机转发流量",
+                "默认关闭。启用后可能消耗本机网络流量。", config.optBoolean("allow_client_relay"));
         CheckBox takeOverDnsSub = toggle(subNetwork, "VPN 接管 DNS", "通过 VNT 解析系统域名，默认开启",
                 "与手动配置共用本地 DNS 设置；关闭后使用系统 DNS。无网卡模式不生效。",
                 savedDns.enabled);
@@ -1264,7 +1268,7 @@ public final class MainActivity extends AppCompatActivity {
                 if (subscriptionMode[0]) {
                     VntConfigStore.Profile profile = VntConfigStore.Profile.createSubscription(
                             subscriptionName.getText().toString(), subscription.getText().toString(), existing);
-                    store.save(profile.withDns(new VpnDnsSettings(
+                    store.save(profile.withClientRelay(clientRelaySub.isChecked()).withDns(new VpnDnsSettings(
                             takeOverDns.isChecked(), dnsServers.getText().toString())));
                     dialog.dismiss();
                     render();
@@ -1292,7 +1296,7 @@ public final class MainActivity extends AppCompatActivity {
                         tunnelPort.getText().toString(), portMappings.joined(), allowMapping.isChecked(), udpStuns.joined(), tcpStuns.joined(),
                         chosenSubnets.get(0));
                 if (existing != null) profile = profile.withId(existing.id);
-                store.save(profile.withDns(new VpnDnsSettings(
+                store.save(profile.withClientRelay(clientRelay.isChecked()).withDns(new VpnDnsSettings(
                         takeOverDns.isChecked(), dnsServers.getText().toString())));
                 dialog.dismiss();
                 render();
@@ -1946,7 +1950,10 @@ public final class MainActivity extends AppCompatActivity {
     private static String connectionMode(VntApi.ClientInfo client) {
         if (!client.online()) return "-";
         if (client.routeMetric() == null) return "服务器中继";
-        if (client.routeMetric() != 1) return "客户端中继";
+        if (client.routeMetric() != 1) {
+            String nextHop = client.relayNextHop();
+            return nextHop.isEmpty() ? "客户端中继" : "客户端中继 (" + nextHop + ")";
+        }
         String endpoint = client.directEndpoint();
         boolean ipv6 = endpoint.startsWith("[") && !endpoint.startsWith("[::ffff:");
         return ipv6 ? "P2P6 直连" : "P2P 直连";

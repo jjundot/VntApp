@@ -417,8 +417,9 @@ public final class VntVpnService extends VpnService {
                 if (remote.optString("network_code").trim().isEmpty()) {
                     remote.put("network_code", fetched.optString("networkCode"));
                 }
-                json = SubscriptionConfig.runtime(remote, activeSubscription,
-                        subscriptionInstanceId).toString();
+                boolean clientRelay = new JSONObject(json).optBoolean("allow_client_relay");
+                json = SubscriptionConfig.runtime(remote, activeSubscription, subscriptionInstanceId)
+                        .put("allow_client_relay", clientRelay).toString();
             }
             startResolvedInstance(id, name, json);
         } catch (Throwable error) {
@@ -854,7 +855,8 @@ public final class VntVpnService extends VpnService {
             result.add(new VntApi.ClientInfo(
                     client.ip(), client.name(), client.version(), client.clientType(), client.online(), client.direct(),
                     client.routeProtocol(), client.routeMetric(), client.rtt(), client.keyEqual(),
-                    client.loss(), measured, client.directEndpoint(), client.lanUdpCandidates(), client.lanProbe()));
+                    client.loss(), measured, client.directEndpoint(), client.lanUdpCandidates(), client.lanProbe(),
+                    client.relayNextHop()));
         }
         trafficSamples.clear();
         trafficSamples.putAll(nextSamples);
