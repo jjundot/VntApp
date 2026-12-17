@@ -1,6 +1,7 @@
 package com.vnt;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -53,17 +54,7 @@ public final class VntApi {
 
     public NatInfo getNatInfo() throws VntException {
         try {
-            String raw = nativeGetNatInfo(handle);
-            if ("null".equals(raw)) return null;
-            JSONObject item = new JSONObject(raw);
-            List<String> ips = new ArrayList<>();
-            JSONArray array = item.getJSONArray("public_ips");
-            for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
-            return new NatInfo(item.getString("nat_type"), ips,
-                    item.isNull("ipv6") ? null : item.getString("ipv6"),
-                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")),
-                    item.optString("udp_stun_state", ""),
-                    item.isNull("udp_stun_mapping") ? "" : item.optString("udp_stun_mapping", ""));
+            return parseNatInfo(nativeGetNatInfo(handle));
         } catch (Exception error) { throw wrap("读取 NAT 信息", error); }
     }
 
@@ -115,18 +106,22 @@ public final class VntApi {
     /** Returns the NAT information of a peer, or null when unknown. */
     public NatInfo getPeerNatInfo(String ip) throws VntException {
         try {
-            String raw = nativeGetPeerNatInfo(handle, ip);
-            if ("null".equals(raw)) return null;
-            JSONObject item = new JSONObject(raw);
-            List<String> ips = new ArrayList<>();
-            JSONArray array = item.getJSONArray("public_ips");
-            for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
-            return new NatInfo(item.getString("nat_type"), ips,
-                    item.isNull("ipv6") ? null : item.getString("ipv6"),
-                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")),
-                    item.optString("udp_stun_state", ""),
-                    item.isNull("udp_stun_mapping") ? "" : item.optString("udp_stun_mapping", ""));
+            return parseNatInfo(nativeGetPeerNatInfo(handle, ip));
         } catch (Exception error) { throw wrap("读取对端 NAT 信息", error); }
+    }
+
+    private static NatInfo parseNatInfo(String raw) throws JSONException {
+        if ("null".equals(raw)) return null;
+        JSONObject item = new JSONObject(raw);
+        List<String> ips = new ArrayList<>();
+        JSONArray array = item.getJSONArray("public_ips");
+        for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
+        return new NatInfo(item.getString("nat_type"), ips,
+                item.isNull("ipv6") ? null : item.getString("ipv6"),
+                strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")),
+                item.optString("udp_stun_state", ""),
+                item.isNull("udp_stun_mapping") ? "" : item.optString("udp_stun_mapping", ""),
+                item.optInt("ipv4_udp_listener_port", 0), strings(item.optJSONArray("punch_events")));
     }
 
     private static List<String> strings(JSONArray array) {
@@ -164,7 +159,8 @@ public final class VntApi {
 
     public record NetworkInfo(String ip, int prefixLen, String gateway, String broadcast) {}
     public record NatInfo(String type, List<String> publicIps, String ipv6,
-                          List<String> wifiIpv4, List<String> lanUdpCandidates, String udpStunState, String udpStunMapping) {}
+                          List<String> wifiIpv4, List<String> lanUdpCandidates, String udpStunState,
+                          String udpStunMapping, int ipv4UdpListenerPort, List<String> punchEvents) {}
     public record LanProbe(String status, String endpoint) {}
     public record ServerInfo(String address, boolean connected, Integer rtt, String version) {}
     public record PacketLoss(long sent, long received, double rate) {}

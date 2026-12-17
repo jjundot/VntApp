@@ -110,6 +110,22 @@ public final class MainActivity extends AppCompatActivity {
                 if (result.getContents() != null) handleNetworkQr(result.getContents());
             });
 
+    private final ActivityResultLauncher<String> diagnosticDocument = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("text/plain"), uri -> {
+                if (uri == null) return;
+                String report = NetworkDiagnostics.export(VntVpnService.state(), currentVersion(), coreVersion());
+                new Thread(() -> {
+                    try (java.io.OutputStream output = getContentResolver().openOutputStream(uri)) {
+                        if (output == null) throw new java.io.IOException("No document output stream");
+                        output.write(report.getBytes(StandardCharsets.UTF_8));
+                    } catch (Exception error) {
+                        runOnUiThread(() -> toast("诊断日志保存失败"));
+                        return;
+                    }
+                    runOnUiThread(() -> toast("已保存诊断日志"));
+                }, "vnt-diagnostic-export").start();
+            });
+
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             render(page != Page.ABOUT);
@@ -419,6 +435,15 @@ public final class MainActivity extends AppCompatActivity {
         pageHost.addView(startCard, top(16));
 
         sectionTitle("实例概览");
+        Button export = ghost("导出诊断日志");
+        export.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("导出诊断日志")
+                .setMessage("日志包含本机和对端 IP 地址及端口，可在保存后查看。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) ->
+                        diagnosticDocument.launch("VNT-network-" + System.currentTimeMillis() + ".txt"))
+                .show());
+        pageHost.addView(export, top(8));
         if (current.status == VntState.Status.STOPPED) empty("暂无运行中的组网，请在上方选择配置启动");
         else instanceCard(current);
         if (current.status == VntState.Status.RUNNING) {
@@ -671,6 +696,9 @@ public final class MainActivity extends AppCompatActivity {
 
             VntApi.LanProbe probe = client.lanProbe();
             String result = probe == null ? "暂无探测记录" : switch (probe.status()) {
+                case "no_peer_lan_address" -> "未收到可用的对端局域网地址";
+                case "ipv4_blocked_by_policy" -> "打洞规则未启用 IPv4";
+                case "no_compatible_lan_transport" -> "缺少可用的局域网端口或套接字";
                 case "probing" -> "正在探测";
                 case "udp_sent" -> "UDP 已发出，等待确认";
                 case "tcp_attempted" -> "已尝试 TCP，等待确认";

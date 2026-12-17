@@ -79,16 +79,24 @@ public final class VntVpnService extends VpnService {
         VntApi target = api;
         boolean invalidate = invalidateUnderlayPaths;
         Set<String> addresses = wifiAddresses.get(underlay);
-        if (addresses == null) {
+        if (addresses == null || addresses.isEmpty()) {
             addresses = new HashSet<>();
             for (Set<String> link : wifiAddresses.values()) addresses.addAll(link);
         }
-        String wifiIpv4 = String.join("\n", addresses);
+        String wifiIpv4 = String.join("\n", new java.util.TreeSet<>(addresses));
         invalidateUnderlayPaths = false;
         if (target == null || worker == null || worker.isShutdown()) return;
         try {
             worker.execute(() -> {
-                if (api == target) target.notifyUnderlayChanged(invalidate, wifiIpv4);
+                if (api != target) return;
+                NetworkDiagnostics.record("JNI underlay refresh invalidate=" + invalidate
+                        + " WiFi IPv4=" + wifiIpv4.replace('\n', ' '));
+                try {
+                    target.notifyUnderlayChanged(invalidate, wifiIpv4);
+                } catch (RuntimeException | LinkageError error) {
+                    NetworkDiagnostics.record("JNI underlay refresh failed: " + error.getClass().getSimpleName());
+                    Log.w("VNT", "Native underlay refresh failed", error);
+                }
             });
         } catch (RejectedExecutionException ignored) {
             // The service stopped between the check and submission.
@@ -237,6 +245,17 @@ public final class VntVpnService extends VpnService {
         }
     }
 
+    private static Set<String> wifiIpv4(LinkProperties link) {
+        Set<String> addresses = new HashSet<>();
+        for (LinkAddress address : link.getLinkAddresses()) {
+            if (address.getAddress() instanceof java.net.Inet4Address) {
+                addresses.add(address.getAddress().getHostAddress() + "/" + address.getPrefixLength());
+            }
+        }
+        return addresses;
+    }
+
+    @SuppressWarnings("deprecation") // One startup snapshot; callbacks track subsequent changes.
     private void watchPhysicalWifi() {
         NetworkRequest request = new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -244,12 +263,7 @@ public final class VntVpnService extends VpnService {
                 .build();
         ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties link) {
-                Set<String> addresses = new HashSet<>();
-                for (LinkAddress address : link.getLinkAddresses()) {
-                    if (address.getAddress() instanceof java.net.Inet4Address) {
-                        addresses.add(address.getAddress().getHostAddress() + "/" + address.getPrefixLength());
-                    }
-                }
+                Set<String> addresses = wifiIpv4(link);
                 networkEvents.post(() -> {
                     if (wifiCallback != this) return;
                     Set<String> previous = wifiAddresses.put(network, addresses);
@@ -272,7 +286,22 @@ public final class VntVpnService extends VpnService {
             connectivity.registerNetworkCallback(request, callback);
         } catch (RuntimeException error) {
             wifiCallback = null;
+            NetworkDiagnostics.record("Physical WiFi callback registration failed: " + error.getClass().getSimpleName());
             Log.w("VntVpnService", "Unable to watch physical Wi-Fi", error);
+            return;
+        }
+        try {
+            for (Network network : connectivity.getAllNetworks()) {
+                NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+                if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) continue;
+                LinkProperties link = connectivity.getLinkProperties(network);
+                if (link != null) wifiAddresses.put(network, wifiIpv4(link));
+            }
+            NetworkDiagnostics.record("Physical WiFi startup networks=" + wifiAddresses.size());
+            scheduleUnderlayRefresh(false);
+        } catch (RuntimeException error) {
+            NetworkDiagnostics.record("Physical WiFi snapshot failed: " + error.getClass().getSimpleName());
         }
     }
 
@@ -930,6 +959,7 @@ public final class VntVpnService extends VpnService {
     }
 
     private void publish(VntState next) {
+        NetworkDiagnostics.observe(next);
         state = next;
         sendBroadcast(new Intent(ACTION_STATE).setPackage(getPackageName()));
     }
