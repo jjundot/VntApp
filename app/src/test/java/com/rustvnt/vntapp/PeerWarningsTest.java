@@ -29,6 +29,6 @@ public class PeerWarningsTest {
 
     private static VntApi.ClientInfo client(String type, boolean online) {
         return new VntApi.ClientInfo("10.26.0.2", "test", "", type, online, false,
-                null, null, null, 0, null, null);
+                null, null, null, 0, null, null, "", List.of(), null);
     }
 }
