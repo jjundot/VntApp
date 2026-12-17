@@ -600,9 +600,7 @@ public final class MainActivity extends AppCompatActivity {
                     : client.keyEqual() == 2 ? AMBER
                     : client.keyEqual() == 0 ? textMuted() : RED;
             card.addView(labelValue("加密状态", encryptionLabel(client.keyEqual()), encryptionColor), top(8));
-            int modeColor = !client.online() ? textMuted()
-                    : client.direct() ? GREEN : client.routeMetric() != null ? INDIGO : AMBER;
-            card.addView(labelValue("连接模式", mode, modeColor), top(8));
+            card.addView(labelValue("连接模式", mode, connectionModeColor(client)), top(8));
             card.addView(labelValue("延迟", client.rtt() == null ? "-" : client.rtt() + " ms", textBody()), top(8));
             int lossColor = client.loss() == null ? textMuted()
                     : client.loss().rate() > 10 ? RED : client.loss().rate() > 5 ? AMBER : GREEN;
@@ -632,7 +630,7 @@ public final class MainActivity extends AppCompatActivity {
         content.setPadding(dp(20), dp(4), dp(20), dp(12));
         scroll.addView(content);
         detailRow(content, "虚拟 IP", client.ip());
-        detailRow(content, "连接模式", connectionMode(client));
+        content.addView(labelValue("连接模式", connectionMode(client), connectionModeColor(client)), top(8));
         if (!client.directEndpoint().isEmpty()) {
             detailRow(content, "当前直连地址", client.directEndpoint());
         }
@@ -1901,8 +1899,16 @@ public final class MainActivity extends AppCompatActivity {
         if (!client.online()) return "-";
         if (client.routeMetric() == null) return "服务器中继";
         if (client.routeMetric() != 1) return "客户端中继";
-        return "tcp".equals(client.routeProtocol())
-                ? "打洞TCP直连" : "打洞UDP直连";
+        String endpoint = client.directEndpoint();
+        boolean ipv6 = endpoint.startsWith("[") && !endpoint.startsWith("[::ffff:");
+        return ipv6 ? "P2P6 直连" : "P2P 直连";
+    }
+
+    private int connectionModeColor(VntApi.ClientInfo client) {
+        if (!client.online()) return textMuted();
+        Integer metric = client.routeMetric();
+        if (metric == null) return AMBER;
+        return metric == 1 ? GREEN : INDIGO;
     }
 
     private static String bytes(long value) {
