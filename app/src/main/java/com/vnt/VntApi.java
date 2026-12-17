@@ -33,7 +33,9 @@ public final class VntApi {
                         loss == null ? null : new PacketLoss(
                                 loss.getLong("sent"), loss.getLong("received"), loss.getDouble("loss_rate")),
                         traffic == null ? null : new Traffic(
-                                traffic.getLong("tx_bytes"), traffic.getLong("rx_bytes"), 0, 0)));
+                                traffic.getLong("tx_bytes"), traffic.getLong("rx_bytes"), 0, 0),
+                        item.isNull("direct_endpoint") ? "" : item.optString("direct_endpoint", ""), strings(item.optJSONArray("lan_udp_candidates")),
+                        readLanProbe(item.optJSONObject("lan_probe"))));
             }
             return result;
         } catch (Exception error) { throw wrap("读取设备列表", error); }
@@ -58,7 +60,8 @@ public final class VntApi {
             JSONArray array = item.getJSONArray("public_ips");
             for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
             return new NatInfo(item.getString("nat_type"), ips,
-                    item.isNull("ipv6") ? null : item.getString("ipv6"));
+                    item.isNull("ipv6") ? null : item.getString("ipv6"),
+                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")));
         } catch (Exception error) { throw wrap("读取 NAT 信息", error); }
     }
 
@@ -117,19 +120,32 @@ public final class VntApi {
             JSONArray array = item.getJSONArray("public_ips");
             for (int i = 0; i < array.length(); i++) ips.add(array.getString(i));
             return new NatInfo(item.getString("nat_type"), ips,
-                    item.isNull("ipv6") ? null : item.getString("ipv6"));
+                    item.isNull("ipv6") ? null : item.getString("ipv6"),
+                    strings(item.optJSONArray("wifi_ipv4")), strings(item.optJSONArray("lan_udp_candidates")));
         } catch (Exception error) { throw wrap("读取对端 NAT 信息", error); }
+    }
+
+    private static List<String> strings(JSONArray array) {
+        List<String> result = new ArrayList<>();
+        if (array != null) {
+            for (int i = 0; i < array.length(); i++) result.add(array.optString(i));
+        }
+        return result;
+    }
+
+    private static LanProbe readLanProbe(JSONObject item) {
+        return item == null ? null : new LanProbe(item.optString("status"), item.isNull("endpoint") ? "" : item.optString("endpoint", ""));
     }
 
     private static VntException wrap(String action, Exception error) {
         return error instanceof VntException ? (VntException) error : new VntException(action + "失败", error);
     }
 
-    public void notifyUnderlayChanged(boolean invalidatePaths) {
-        nativeNotifyUnderlayChanged(handle, invalidatePaths);
+    public void notifyUnderlayChanged(boolean invalidatePaths, String wifiIpv4) {
+        nativeNotifyUnderlayChanged(handle, invalidatePaths, wifiIpv4);
     }
 
-    private static native void nativeNotifyUnderlayChanged(long handle, boolean invalidatePaths);
+    private static native void nativeNotifyUnderlayChanged(long handle, boolean invalidatePaths, String wifiIpv4);
 
     private static native String nativeGetClientList(long handle);
     private static native String nativeGetNetwork(long handle);
@@ -143,13 +159,16 @@ public final class VntApi {
     private static native String nativeGetTrafficInfo(long handle, String ip);
 
     public record NetworkInfo(String ip, int prefixLen, String gateway, String broadcast) {}
-    public record NatInfo(String type, List<String> publicIps, String ipv6) {}
+    public record NatInfo(String type, List<String> publicIps, String ipv6,
+                          List<String> wifiIpv4, List<String> lanUdpCandidates) {}
+    public record LanProbe(String status, String endpoint) {}
     public record ServerInfo(String address, boolean connected, Integer rtt, String version) {}
     public record PacketLoss(long sent, long received, double rate) {}
     public record Traffic(long txBytes, long rxBytes, long txBytesPerSecond, long rxBytesPerSecond) {}
     public record ClientInfo(String ip, String name, String version, String clientType, boolean online, boolean direct,
                              String routeProtocol, Integer routeMetric, Integer rtt, int keyEqual,
-                             PacketLoss loss, Traffic traffic) {}
+                             PacketLoss loss, Traffic traffic, String directEndpoint,
+                             List<String> lanUdpCandidates, LanProbe lanProbe) {}
     public record RouteDetail(String key, String protocol, int metric, int rtt) {}
     public record RouteInfo(String ip, List<RouteDetail> routes) {}
 }

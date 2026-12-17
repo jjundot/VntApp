@@ -71,15 +71,17 @@ public final class VntVpnService extends VpnService {
     private Network underlay;
     private int underlayTransports;
     private Set<String> underlayAddresses = Collections.emptySet();
+    private Set<String> underlayIpv4 = Collections.emptySet();
     private boolean invalidateUnderlayPaths;
     private final Runnable refreshUnderlay = () -> {
         VntApi target = api;
         boolean invalidate = invalidateUnderlayPaths;
+        String wifiIpv4 = (underlayTransports & 1) == 0 ? "" : String.join("\n", underlayIpv4);
         invalidateUnderlayPaths = false;
         if (target == null || worker == null || worker.isShutdown()) return;
         try {
             worker.execute(() -> {
-                if (api == target) target.notifyUnderlayChanged(invalidate);
+                if (api == target) target.notifyUnderlayChanged(invalidate, wifiIpv4);
             });
         } catch (RejectedExecutionException ignored) {
             // The service stopped between the check and submission.
@@ -176,6 +178,7 @@ public final class VntVpnService extends VpnService {
                     underlay = network;
                     underlayTransports = 0;
                     underlayAddresses = Collections.emptySet();
+                    underlayIpv4 = Collections.emptySet();
                     scheduleUnderlayRefresh(replaced);
                 });
             }
@@ -188,20 +191,24 @@ public final class VntVpnService extends VpnService {
                             || transports == underlayTransports) return;
                     boolean changed = underlayTransports != 0;
                     underlayTransports = transports;
-                    if (changed) scheduleUnderlayRefresh(true);
+                    scheduleUnderlayRefresh(changed);
                 });
             }
 
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties link) {
                 Set<String> addresses = new HashSet<>();
+                Set<String> ipv4 = new HashSet<>();
                 for (LinkAddress address : link.getLinkAddresses()) {
-                    addresses.add(address.getAddress().getHostAddress());
+                    String value = address.getAddress().getHostAddress() + "/" + address.getPrefixLength();
+                    addresses.add(value);
+                    if (address.getAddress() instanceof java.net.Inet4Address) ipv4.add(value);
                 }
                 networkEvents.post(() -> {
                     if (networkCallback != this || !network.equals(underlay)
                             || addresses.equals(underlayAddresses)) return;
                     boolean lostAddress = !addresses.containsAll(underlayAddresses);
                     underlayAddresses = addresses;
+                    underlayIpv4 = ipv4;
                     scheduleUnderlayRefresh(lostAddress);
                 });
             }
@@ -211,6 +218,7 @@ public final class VntVpnService extends VpnService {
                     if (networkCallback != this || !network.equals(underlay)) return;
                     underlay = null;
                     underlayAddresses = Collections.emptySet();
+                    underlayIpv4 = Collections.emptySet();
                     scheduleUnderlayRefresh(true);
                 });
             }
@@ -396,6 +404,7 @@ public final class VntVpnService extends VpnService {
         }
 
         api = created.getApi();
+        networkEvents.post(() -> scheduleUnderlayRefresh(false));
         startRuntimeListener(created, generation);
         getSharedPreferences(ACTIVE_PREFS, MODE_PRIVATE).edit()
                 .putString("json", json).apply();
@@ -568,6 +577,7 @@ public final class VntVpnService extends VpnService {
         if (current == null) return;
         try {
             api = current.getApi();
+            networkEvents.post(() -> scheduleUnderlayRefresh(false));
         } catch (Throwable error) {
             Log.w("VNT", "刷新查询接口失败: " + rootMessage(error));
         }
@@ -729,7 +739,7 @@ public final class VntVpnService extends VpnService {
             result.add(new VntApi.ClientInfo(
                     client.ip(), client.name(), client.version(), client.clientType(), client.online(), client.direct(),
                     client.routeProtocol(), client.routeMetric(), client.rtt(), client.keyEqual(),
-                    client.loss(), measured));
+                    client.loss(), measured, client.directEndpoint(), client.lanUdpCandidates(), client.lanProbe()));
         }
         trafficSamples.clear();
         trafficSamples.putAll(nextSamples);

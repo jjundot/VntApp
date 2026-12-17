@@ -440,6 +440,10 @@ public final class MainActivity extends AppCompatActivity {
         detailRow(card, "MTU", String.valueOf(config.optInt("mtu", 1380)));
         detailRow(card, "NAT 类型", current.nat == null ? "-" : current.nat.type());
         detailRow(card, "Public IPv6", current.nat == null || current.nat.ipv6() == null ? "-" : current.nat.ipv6());
+        detailRow(card, "Wi‑Fi IPv4 / 前缀", current.nat == null || current.nat.wifiIpv4().isEmpty()
+                ? "-" : String.join("\n", current.nat.wifiIpv4()));
+        detailRow(card, "本机局域网 UDP 候选", current.nat == null || current.nat.lanUdpCandidates().isEmpty()
+                ? "-" : String.join("\n", current.nat.lanUdpCandidates()));
         detailRow(card, "隧道监听地址", current.tunnelListenAddresses.isEmpty()
                 ? "-" : String.join("\n", current.tunnelListenAddresses));
         detailRow(card, "设备名称", config.optString("device_name", "-"));
@@ -599,6 +603,25 @@ public final class MainActivity extends AppCompatActivity {
             int modeColor = !client.online() ? textMuted()
                     : client.direct() ? GREEN : client.routeMetric() != null ? INDIGO : AMBER;
             card.addView(labelValue("连接模式", mode, modeColor), top(8));
+            if (client.online() && "VNT".equals(client.clientType())) {
+                detailRow(card, "对端局域网 UDP 候选", client.lanUdpCandidates().isEmpty()
+                        ? "未收到候选" : String.join("\n", client.lanUdpCandidates()));
+                if (!client.directEndpoint().isEmpty()) {
+                    detailRow(card, "当前直连地址", client.directEndpoint());
+                }
+                VntApi.LanProbe probe = client.lanProbe();
+                String probeResult = probe == null ? "暂无探测记录" : switch (probe.status()) {
+                    case "probing" -> "正在探测";
+                    case "udp_sent" -> "UDP 已发出，等待确认";
+                    case "tcp_attempted" -> "已尝试 TCP，等待确认";
+                    case "unconfirmed" -> "本轮结束，未确认直连";
+                    case "no_probe_sent" -> "UDP 未能发出";
+                    case "confirmed" -> "局域网握手已确认";
+                    default -> probe.status();
+                };
+                detailRow(card, "局域网探测结果", probe == null || probe.endpoint().isEmpty()
+                        ? probeResult : probeResult + " · " + probe.endpoint());
+            }
             card.addView(labelValue("延迟", client.rtt() == null ? "-" : client.rtt() + " ms", textBody()), top(8));
             int lossColor = client.loss() == null ? textMuted()
                     : client.loss().rate() > 10 ? RED : client.loss().rate() > 5 ? AMBER : GREEN;
