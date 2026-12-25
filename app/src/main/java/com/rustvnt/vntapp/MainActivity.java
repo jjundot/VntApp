@@ -1148,6 +1148,7 @@ public final class MainActivity extends AppCompatActivity {
         SmartRoutingFields manualSmart = addSmartRoutingFields(smartRouting, config);
 
         LinearLayout connect = section(form, "连接与打洞", false);
+        P2pPathFields p2pPaths = addP2pPathFields(connect, config);
         CheckBox clientRelay = toggle(connect, "作为客户端中继", "允许其他 VNT 设备经本机转发流量",
                 "默认关闭。启用后可能消耗本机网络流量。", config.optBoolean("allow_client_relay"));
         ListInput turns = new ListInput(connect, "优先中转规则", "例如：10.26.0.0/24,10.26.0.2",
@@ -1325,6 +1326,7 @@ public final class MainActivity extends AppCompatActivity {
                 rooted && config.optBoolean("system_wifi_gateway"), rooted);
         EditText subLanPolicies = addLanPolicies(subNetwork, config, rooted);
         CheckBox subKernelNat = addKernelNat(subNetwork, config, rooted);
+        P2pPathFields subP2pPaths = addP2pPathFields(subNetwork, config);
         CheckBox clientRelaySub = toggle(subNetwork, "作为客户端中继", "允许其他 VNT 设备经本机转发流量",
                 "默认关闭。启用后可能消耗本机网络流量。", config.optBoolean("allow_client_relay"));
         CheckBox takeOverDnsSub = toggle(subNetwork, "VPN 接管 DNS", "通过 VNT 解析系统域名，默认开启",
@@ -1455,7 +1457,8 @@ public final class MainActivity extends AppCompatActivity {
                                     subSmart.overseasDomains().getText().toString(),
                                     subSmart.geoipUrl().getText().toString())
                             .withHotspotRules(subGateway.isChecked(), subKernelNat.isChecked(), rules)
-                            .withClientRelay(clientRelaySub.isChecked()).withDns(new VpnDnsSettings(
+                            .withClientRelay(clientRelaySub.isChecked())
+                            .withP2pPaths(subP2pPaths.transports(), subP2pPaths.modes()).withDns(new VpnDnsSettings(
                             takeOverDns.isChecked(), dnsServers.getText().toString()));
                 } else {
                     int mtuValue = Integer.parseInt(mtu.getText().toString().trim());
@@ -1503,7 +1506,8 @@ public final class MainActivity extends AppCompatActivity {
                                     manualSmart.overseasDomains().getText().toString(),
                                     manualSmart.geoipUrl().getText().toString())
                             .withHotspotRules(systemWifiGateway.isChecked(), kernelNat.isChecked(), rules)
-                            .withClientRelay(clientRelay.isChecked()).withDns(new VpnDnsSettings(
+                            .withClientRelay(clientRelay.isChecked())
+                            .withP2pPaths(p2pPaths.transports(), p2pPaths.modes()).withDns(new VpnDnsSettings(
                             takeOverDns.isChecked(), dnsServers.getText().toString()));
                 }
                 store.save(saved);
@@ -2145,6 +2149,49 @@ public final class MainActivity extends AppCompatActivity {
         button.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle(title).setMessage(help).setPositiveButton("知道了", null).show());
         return button;
+    }
+
+    private static final String[] P2P_TRANSPORT_KEYS = {"tcp6", "udp6", "tcp4", "udp4"};
+    private static final String[] P2P_MODE_KEYS = {"direct", "client_relay", "server_relay"};
+
+    private record P2pPathFields(CheckBox[] transportBoxes, CheckBox[] modeBoxes) {
+        JSONArray transports() { return selected(transportBoxes, P2P_TRANSPORT_KEYS); }
+        JSONArray modes() { return selected(modeBoxes, P2P_MODE_KEYS); }
+
+        private static JSONArray selected(CheckBox[] boxes, String[] keys) {
+            JSONArray result = new JSONArray();
+            for (int index = 0; index < boxes.length; index++) {
+                if (boxes[index].isChecked()) result.put(keys[index]);
+            }
+            return result.length() == boxes.length ? null : result;
+        }
+    }
+
+    private P2pPathFields addP2pPathFields(LinearLayout parent, JSONObject config) {
+        CheckBox[] transports = addP2pOptions(parent, "允许的传输协议",
+                config.optJSONArray("p2p_transports"), P2P_TRANSPORT_KEYS,
+                new String[]{"TCP6", "UDP6", "TCP4", "UDP4"});
+        CheckBox[] modes = addP2pOptions(parent, "允许的连接方式",
+                config.optJSONArray("p2p_connection_modes"), P2P_MODE_KEYS,
+                new String[]{"直连", "客户端中继", "服务器中继"});
+        parent.addView(text("默认全选。取消某一组的全部选项会阻止组网数据传输。", 12, false, textBody()), top(6));
+        return new P2pPathFields(transports, modes);
+    }
+
+    private CheckBox[] addP2pOptions(LinearLayout parent, String title, JSONArray values,
+                                    String[] keys, String[] labels) {
+        parent.addView(text(title, 14, true, textBody()), top(10));
+        List<String> selected = toList(values);
+        CheckBox[] boxes = new CheckBox[keys.length];
+        for (int index = 0; index < keys.length; index++) {
+            CheckBox box = new CheckBox(this);
+            box.setText(labels[index]);
+            box.setTextColor(textBody());
+            box.setChecked(values == null || selected.contains(keys[index]));
+            parent.addView(box);
+            boxes[index] = box;
+        }
+        return boxes;
     }
 
     private static List<String> toList(JSONArray array) {

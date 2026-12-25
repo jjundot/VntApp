@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class VntConfigStoreTest {
@@ -46,6 +47,20 @@ public class VntConfigStoreTest {
         org.junit.Assert.assertFalse(stored.has("json"));
         assertTrue(VntConfigStore.Profile.fromStorage(stored)
                 .config().optBoolean("allow_client_relay"));
+    }
+
+    @Test public void connectionPoliciesRoundTripWithAnExplicitEmptyList() throws Exception {
+        for (String mode : java.util.List.of("manual", "subscription")) {
+            VntConfigStore.Profile profile = new VntConfigStore.Profile(
+                    "id", "name", "{}", mode, "vnt2://join/2/example")
+                    .withP2pPaths(new JSONArray().put("tcp6").put("tcp4"), new JSONArray());
+            VntConfigStore.Profile restored = VntConfigStore.Profile.fromStorage(profile.toStorage());
+            assertEquals("[\"tcp6\",\"tcp4\"]", restored.config().getJSONArray("p2p_transports").toString());
+            assertEquals(0, restored.config().getJSONArray("p2p_connection_modes").length());
+            JSONObject defaults = restored.withP2pPaths(null, null).config();
+            org.junit.Assert.assertFalse(defaults.has("p2p_transports"));
+            org.junit.Assert.assertFalse(defaults.has("p2p_connection_modes"));
+        }
     }
 
     @Test public void subscriptionRootModeRoundTripsAsLocalSetting() throws Exception {

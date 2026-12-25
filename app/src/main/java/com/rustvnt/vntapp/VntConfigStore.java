@@ -218,6 +218,13 @@ final class VntConfigStore {
             return new Profile(id, name, config.toString(), mode, subscription, dns);
         }
 
+        Profile withP2pPaths(JSONArray transports, JSONArray modes) throws JSONException {
+            JSONObject config = config();
+            config.put("p2p_transports", transports);
+            config.put("p2p_connection_modes", modes);
+            return new Profile(id, name, config.toString(), mode, subscription, dns);
+        }
+
         Profile withRootRouteMode(RootRouteMode routeMode) throws JSONException {
             JSONObject config = config();
             if (routeMode == RootRouteMode.MANUAL) {
@@ -373,7 +380,8 @@ final class VntConfigStore {
                     if (!config().optBoolean("android_kernel_nat", true)) value.put("android_kernel_nat", false);
                     for (String listKey : new String[] {
                             "input", "lan_policies", "domestic_dns", "overseas_dns",
-                            "direct_route", "direct_domains", "overseas_domains"
+                            "direct_route", "direct_domains", "overseas_domains",
+                            "p2p_transports", "p2p_connection_modes"
                     }) {
                         if (config().has(listKey)) value.put(listKey, config().getJSONArray(listKey));
                     }
@@ -406,7 +414,8 @@ final class VntConfigStore {
                             value.optBoolean("android_kernel_nat", true));
                     for (String listKey : new String[] {
                             "input", "lan_policies", "domestic_dns", "overseas_dns",
-                            "direct_route", "direct_domains", "overseas_domains"
+                            "direct_route", "direct_domains", "overseas_domains",
+                            "p2p_transports", "p2p_connection_modes"
                     }) {
                         if (value.has(listKey)) local.put(listKey, value.getJSONArray(listKey));
                     }

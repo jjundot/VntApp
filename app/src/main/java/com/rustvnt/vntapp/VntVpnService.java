@@ -563,6 +563,9 @@ public final class VntVpnService extends VpnService {
                 .put("android_root_route_mode", local.optString("android_root_route_mode"))
                 .put("android_kernel_nat", local.optBoolean("android_kernel_nat", true))
                 .put("system_wifi_gateway", local.optBoolean("system_wifi_gateway"));
+        for (String key : new String[]{"p2p_transports", "p2p_connection_modes"}) {
+            if (!remote.has(key) && local.has(key)) resolved.put(key, local.getJSONArray(key));
+        }
         if (!remote.has("lan_policies") && local.has("lan_policies")) {
             resolved.put("lan_policies", local.getJSONArray("lan_policies"));
         }
