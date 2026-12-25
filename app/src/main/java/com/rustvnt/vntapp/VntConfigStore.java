@@ -218,6 +218,136 @@ final class VntConfigStore {
             return new Profile(id, name, config.toString(), mode, subscription, dns);
         }
 
+        Profile withRootRouteMode(RootRouteMode routeMode) throws JSONException {
+            JSONObject config = config();
+            if (routeMode == RootRouteMode.MANUAL) {
+                config.remove("android_root_route_mode");
+            } else {
+                config.put("android_root_route_mode", routeMode.value);
+            }
+            return new Profile(id, name, config.toString(), mode, subscription, dns);
+        }
+
+        static boolean isDefaultRouteEntry(String entry) {
+            if (entry == null) return false;
+            int comma = entry.indexOf(',');
+            String cidr = (comma >= 0 ? entry.substring(0, comma) : entry).trim();
+            return "0.0.0.0/0".equals(cidr);
+        }
+
+        static String extractDefaultGateway(JSONArray input) {
+            if (input == null) return "";
+            for (int i = 0; i < input.length(); i++) {
+                String entry = input.optString(i, "");
+                int comma = entry.indexOf(',');
+                if (comma >= 0 && isDefaultRouteEntry(entry)) {
+                    return entry.substring(comma + 1).trim();
+                }
+            }
+            return "";
+        }
+
+        static List<String> extractCustomInputRoutes(JSONArray input) {
+            List<String> result = new ArrayList<>();
+            if (input == null) return result;
+            for (int i = 0; i < input.length(); i++) {
+                String entry = input.optString(i, "").trim();
+                if (!entry.isEmpty() && !isDefaultRouteEntry(entry)) {
+                    result.add(entry);
+                }
+            }
+            return result;
+        }
+
+        private static boolean isValidIpv4(String value) {
+            String[] parts = value.split("\\.", -1);
+            if (parts.length != 4) return false;
+            for (String part : parts) {
+                if (!part.matches("0|[1-9][0-9]{0,2}")) return false;
+                if (Integer.parseInt(part) > 255) return false;
+            }
+            return true;
+        }
+
+        Profile withSmartRouting(RootRouteMode routeMode, String defaultGateway,
+                                 String domesticDns, String overseasDns,
+                                 String directRoute, String directDomains, String overseasDomains,
+                                 String geoipUrl) throws JSONException {
+            JSONObject config = config();
+            if (routeMode == RootRouteMode.MANUAL) {
+                config.remove("android_root_route_mode");
+            } else {
+                config.put("android_root_route_mode", routeMode.value);
+            }
+            String gateway = defaultGateway == null ? "" : defaultGateway.trim();
+            if (!gateway.isEmpty() && !isValidIpv4(gateway)) {
+                throw new IllegalArgumentException("默认出口网关必须是有效的 IPv4 地址：" + gateway);
+            }
+            List<String> customInputs = extractCustomInputRoutes(config.optJSONArray("input"));
+            JSONArray mergedInput = new JSONArray();
+            if (!gateway.isEmpty()) mergedInput.put("0.0.0.0/0," + gateway);
+            for (String entry : customInputs) mergedInput.put(entry);
+            if (mergedInput.length() == 0 && isSubscription()) {
+                config.remove("input");
+            } else {
+                config.put("input", mergedInput);
+            }
+            putStringList(config, "domestic_dns", splitTokens(domesticDns));
+            putStringList(config, "overseas_dns", splitTokens(overseasDns));
+            putStringList(config, "direct_route", splitLines(directRoute));
+            putStringList(config, "direct_domains", splitLines(directDomains));
+            putStringList(config, "overseas_domains", splitLines(overseasDomains));
+            String trimmedGeoip = geoipUrl == null ? "" : geoipUrl.trim();
+            if (trimmedGeoip.isEmpty()) config.remove("geoip_url");
+            else config.put("geoip_url", trimmedGeoip);
+            return new Profile(id, name, config.toString(), mode, subscription, dns);
+        }
+
+        private static List<String> splitTokens(String raw) {
+            if (raw == null || raw.isBlank()) return List.of();
+            List<String> list = new ArrayList<>();
+            for (String token : raw.split("[\\s,，]+")) {
+                String trimmed = token.trim();
+                if (!trimmed.isEmpty()) list.add(trimmed);
+            }
+            return list;
+        }
+
+        private static List<String> splitLines(String raw) {
+            if (raw == null || raw.isBlank()) return List.of();
+            List<String> list = new ArrayList<>();
+            for (String line : raw.split("\\r?\\n")) {
+                String trimmed = line.trim();
+                if (!trimmed.isEmpty()) list.add(trimmed);
+            }
+            return list;
+        }
+
+        private static void putStringList(JSONObject config, String key, List<String> values) throws JSONException {
+            if (values.isEmpty()) {
+                config.remove(key);
+            } else {
+                JSONArray array = new JSONArray();
+                for (String value : values) array.put(value);
+                config.put(key, array);
+            }
+        }
+
+        Profile withHotspotRules(boolean enabled, boolean kernelNat, String text) throws JSONException {
+            JSONObject config = config();
+            if (enabled) config.put("system_wifi_gateway", true);
+            else config.remove("system_wifi_gateway");
+            if (kernelNat) config.remove("android_kernel_nat");
+            else config.put("android_kernel_nat", false);
+            JSONArray rules = new JSONArray();
+            for (String line : text.split("\\r?\\n")) {
+                if (!line.trim().isEmpty()) rules.put(line.trim());
+            }
+            if (rules.length() == 0) config.remove("lan_policies");
+            else config.put("lan_policies", rules);
+            return new Profile(id, name, config.toString(), mode, subscription, dns);
+        }
+
         Profile withDns(VpnDnsSettings settings) {
             settings.servers(); // Validate before persisting an enabled configuration.
             return new Profile(id, name, json, mode, subscription, settings);
@@ -237,6 +367,18 @@ final class VntConfigStore {
                 if (isSubscription()) {
                     value.put("subscription", subscription);
                     value.put("allow_client_relay", config().optBoolean("allow_client_relay"));
+                    String rootRouteMode = config().optString("android_root_route_mode");
+                    if (!rootRouteMode.isEmpty()) value.put("android_root_route_mode", rootRouteMode);
+                    if (config().optBoolean("system_wifi_gateway")) value.put("system_wifi_gateway", true);
+                    if (!config().optBoolean("android_kernel_nat", true)) value.put("android_kernel_nat", false);
+                    for (String listKey : new String[] {
+                            "input", "lan_policies", "domestic_dns", "overseas_dns",
+                            "direct_route", "direct_domains", "overseas_domains"
+                    }) {
+                        if (config().has(listKey)) value.put(listKey, config().getJSONArray(listKey));
+                    }
+                    String geoipUrl = config().optString("geoip_url", "").trim();
+                    if (!geoipUrl.isEmpty()) value.put("geoip_url", geoipUrl);
                 } else {
                     value.put("json", json);
                 }
@@ -248,8 +390,31 @@ final class VntConfigStore {
         static Profile fromStorage(JSONObject value) {
             String mode = value.optString("mode", MODE_MANUAL);
             String json = value.optString("json", "{}");
-            if (MODE_SUBSCRIPTION.equals(mode) && value.has("allow_client_relay")) {
-                json = value.optBoolean("allow_client_relay") ? "{\"allow_client_relay\":true}" : "{}";
+            if (MODE_SUBSCRIPTION.equals(mode)) {
+                try {
+                    JSONObject local = new JSONObject(json);
+                    if (value.optBoolean("allow_client_relay")) {
+                        local.put("allow_client_relay", true);
+                    } else if (value.has("allow_client_relay")) {
+                        local.remove("allow_client_relay");
+                    }
+                    if (value.has("android_root_route_mode")) {
+                        local.put("android_root_route_mode", value.optString("android_root_route_mode"));
+                    }
+                    if (value.optBoolean("system_wifi_gateway")) local.put("system_wifi_gateway", true);
+                    if (value.has("android_kernel_nat")) local.put("android_kernel_nat",
+                            value.optBoolean("android_kernel_nat", true));
+                    for (String listKey : new String[] {
+                            "input", "lan_policies", "domestic_dns", "overseas_dns",
+                            "direct_route", "direct_domains", "overseas_domains"
+                    }) {
+                        if (value.has(listKey)) local.put(listKey, value.getJSONArray(listKey));
+                    }
+                    if (value.has("geoip_url")) local.put("geoip_url", value.optString("geoip_url"));
+                    json = local.toString();
+                } catch (JSONException ignored) {
+                    json = "{}";
+                }
             }
             return new Profile(value.optString("id"), value.optString("name"),
                     json, mode, value.optString("subscription"),

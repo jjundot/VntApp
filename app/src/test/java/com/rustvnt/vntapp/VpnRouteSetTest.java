@@ -56,4 +56,19 @@ public class VpnRouteSetTest {
         assertThrows(IllegalArgumentException.class,
                 () -> VpnRouteSet.cidrs(List.of("192.168.999.0/24,10.26.0.2")));
     }
+
+    @Test public void rootModesApplyToBothConfiguredAndSyncedRoutes() {
+        List<String> effective = List.of("0.0.0.0/0,10.26.0.2",
+                "172.16.0.0/16,10.26.0.2", "192.168.8.0/24,10.26.0.3");
+        for (RootRouteMode mode : List.of(RootRouteMode.DIRECT, RootRouteMode.LAN)) {
+            assertEquals(List.of("10.26.0.0/24", "172.16.0.0/16", "192.168.8.0/24"),
+                    mode.routes("10.26.0.8", 24, effective).stream()
+                            .map(VpnRouteSet.Route::cidr).collect(Collectors.toList()));
+        }
+        assertTrue(RootRouteMode.FULL.routes("10.26.0.8", 24, effective).stream()
+                .anyMatch(route -> route.prefix() == 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> RootRouteMode.FULL.routes("10.26.0.8", 24,
+                        List.of("192.168.8.0/24,10.26.0.3")));
+    }
 }

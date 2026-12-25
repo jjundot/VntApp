@@ -49,7 +49,7 @@ final class VpnRouteSet {
         routes.putIfAbsent(route.cidr(), route);
     }
 
-    private static Route parse(String value) {
+    static Route parse(String value) {
         String cidr = value == null ? "" : value.split(",", 2)[0].trim();
         String[] parts = cidr.split("/", -1);
         if (parts.length != 2) throw new IllegalArgumentException("无效路由：" + value);

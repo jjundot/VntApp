@@ -72,6 +72,30 @@ public final class VntNetwork {
         return ChangeApplyResult.fromJson(nativeApplyRuntimeChangeFd(nativeHandle, fd));
     }
 
+    /**
+     * 预判将新配置 JSON 应用到当前运行中实例所需的影响级别（不阻塞于 nextEvent）。
+     */
+    public ReloadPlan inspectReload(String configJson) throws VntException {
+        checkOpen();
+        return ReloadPlan.fromJson(nativeInspectReload(nativeHandle, configJson));
+    }
+
+    /**
+     * 触发运行中实例的本地配置热重载（通过 ReloadHandle 唤醒 nextEvent，不争夺对象锁）。
+     */
+    public ReloadReport reload(String configJson, boolean forceVpnRebuild) throws VntException {
+        checkOpen();
+        return ReloadReport.fromJson(nativeReload(nativeHandle, configJson, forceVpnRebuild));
+    }
+
+    /**
+     * 宿主在准备新接口/路由计划阶段失败时回执错误，避免等待中的 {@link #reload} 挂起。
+     */
+    public void abortPendingReload(String reason) {
+        if (closed) return;
+        nativeAbortPendingReload(nativeHandle, reason == null ? "重载准备失败" : reason);
+    }
+
     public synchronized VntApi getApi() throws VntException {
         checkOpen();
         long apiHandle = nativeGetApi(nativeHandle);
@@ -80,6 +104,11 @@ public final class VntNetwork {
     }
 
     public synchronized boolean isNoTun() { checkOpen(); return nativeIsNoTun(nativeHandle); }
+
+    public synchronized String androidRoutePlan(String request) throws VntException {
+        checkOpen();
+        return nativeAndroidRoutePlan(nativeHandle, request);
+    }
 
     public synchronized void stop() {
         if (closed) return;
@@ -97,7 +126,11 @@ public final class VntNetwork {
     private static native String nativeNextEvent(long handle);
     private static native String nativeApplyRuntimeChange(long handle);
     private static native String nativeApplyRuntimeChangeFd(long handle, int tunFd);
+    private static native String nativeInspectReload(long handle, String configJson);
+    private static native String nativeReload(long handle, String configJson, boolean forceVpnRebuild);
+    private static native void nativeAbortPendingReload(long handle, String reason);
     private static native long nativeGetApi(long handle);
     private static native boolean nativeIsNoTun(long handle);
+    private static native String nativeAndroidRoutePlan(long handle, String request);
     private static native boolean nativeStop(long handle);
 }

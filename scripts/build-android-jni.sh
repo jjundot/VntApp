@@ -36,6 +36,9 @@ build_abi() {
   grep -q Java_com_vnt_VntManager_nativeInit <<< "$symbols"
   grep -q Java_com_vnt_VntNetwork_nativeNextEvent <<< "$symbols"
   grep -q Java_com_vnt_VntNetwork_nativeApplyRuntimeChangeFd <<< "$symbols"
+  grep -q Java_com_vnt_VntNetwork_nativeInspectReload <<< "$symbols"
+  grep -q Java_com_vnt_VntNetwork_nativeReload <<< "$symbols"
+  grep -q Java_com_vnt_VntNetwork_nativeAbortPendingReload <<< "$symbols"
   if grep -q Java_com_vnt_VntNetwork_nativeRegister <<< "$symbols"; then
     echo "!! $library 仍包含已删除的 nativeRegister 符号" >&2
     exit 1

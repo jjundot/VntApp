@@ -54,6 +54,7 @@ import com.google.zxing.BarcodeFormat;
 import com.journeyapps.barcodescanner.BarcodeEncoder;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
+import com.vnt.ReloadPlan;
 import com.vnt.VntApi;
 import com.vnt.VntManager;
 import org.json.JSONArray;
@@ -88,17 +89,27 @@ public final class MainActivity extends AppCompatActivity {
     private final List<Page> navPages = new ArrayList<>();
     private VntConfigStore store;
     private VntConfigStore.Profile pendingProfile;
+    private VntConfigStore.Profile pendingReloadProfile;
+    private VntConfigStore.Profile pendingQuickSwitchPrevious;
     private String pendingSubscriptionConfig;
     private Page page = Page.DASHBOARD;
     private boolean dark;
     private boolean stateReceiverRegistered;
+    private boolean reloadReceiverRegistered;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
 
     private final ActivityResultLauncher<Intent> vpnPermission = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {
-                if (result.getResultCode() == RESULT_OK && pendingProfile != null) {
-                    VntVpnService.start(this, pendingProfile, pendingSubscriptionConfig);
-                    clearPendingStart();
+                if (result.getResultCode() == RESULT_OK) {
+                    if (pendingReloadProfile != null) {
+                        VntVpnService.reload(this, pendingReloadProfile);
+                        clearPendingStart();
+                    } else if (pendingProfile != null) {
+                        VntVpnService.start(this, pendingProfile, pendingSubscriptionConfig);
+                        clearPendingStart();
+                    } else {
+                        clearPendingStart();
+                    }
                 } else {
                     clearPendingStart();
                     toast("需要 VPN 权限才能创建 VNT 虚拟网卡");
@@ -143,6 +154,21 @@ public final class MainActivity extends AppCompatActivity {
         }
     };
 
+    private final BroadcastReceiver reloadReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            boolean ok = intent.getBooleanExtra("ok", false);
+            if (!ok && pendingQuickSwitchPrevious != null) {
+                store.save(pendingQuickSwitchPrevious);
+            }
+            pendingQuickSwitchPrevious = null;
+            String message = intent.getStringExtra("message");
+            if (message != null && !message.isBlank()) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            }
+            render(page != Page.ABOUT);
+        }
+    };
+
     @Override protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // Android 15+ enforces edge-to-edge for apps targeting recent SDKs. Older
@@ -176,6 +202,11 @@ public final class MainActivity extends AppCompatActivity {
                     ContextCompat.RECEIVER_NOT_EXPORTED);
             stateReceiverRegistered = true;
         }
+        if (!reloadReceiverRegistered) {
+            ContextCompat.registerReceiver(this, reloadReceiver, new IntentFilter(VntVpnService.ACTION_RELOAD_RESULT),
+                    ContextCompat.RECEIVER_NOT_EXPORTED);
+            reloadReceiverRegistered = true;
+        }
         VntVpnService.setUiVisible(true);
         render();
     }
@@ -185,6 +216,10 @@ public final class MainActivity extends AppCompatActivity {
         if (stateReceiverRegistered) {
             unregisterReceiver(stateReceiver);
             stateReceiverRegistered = false;
+        }
+        if (reloadReceiverRegistered) {
+            unregisterReceiver(reloadReceiver);
+            reloadReceiverRegistered = false;
         }
         super.onStop();
     }
@@ -459,6 +494,9 @@ public final class MainActivity extends AppCompatActivity {
         if (current.status == VntState.Status.STOPPED) empty("暂无运行中的组网，请在上方选择配置启动");
         else instanceCard(current);
         if (current.status == VntState.Status.RUNNING) {
+            if (VntVpnService.isTunActive()) {
+                routeModeQuickCard(current);
+            }
             networkDetail(current);
             serverList(current);
         }
@@ -490,6 +528,10 @@ public final class MainActivity extends AppCompatActivity {
         detailRow(card, "虚拟 IP / 掩码", network == null ? current.ip == null ? "-" : current.ip
                 : network.ip() + " / " + network.prefixLen());
         detailRow(card, "网关", network == null ? "-" : network.gateway());
+        detailRow(card, "IPv4 路由模式", routeModeLabel(VntVpnService.activeRouteMode()));
+        String defaultExit = VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input"));
+        detailRow(card, "默认出口网关", defaultExit.isEmpty()
+                ? (config.optBoolean("auto_sync_subnet") ? "自动同步" : "-") : defaultExit);
         detailRow(card, "网络编号", config.optString("network_code", "-"));
         detailRow(card, "MTU", String.valueOf(config.optInt("mtu", 1380)));
         detailRow(card, "NAT 类型", current.nat == null ? "-" : current.nat.type());
@@ -610,6 +652,13 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(text(current.profileName == null ? "VNT" : current.profileName, 16, true, textStrong()), weighted());
+        VntConfigStore.Profile activeProfile = current.status == VntState.Status.RUNNING && current.profileId != null
+                ? store.find(current.profileId) : null;
+        ReloadPlan reloadPlan = activeProfile == null ? null : VntVpnService.inspectReload(activeProfile);
+        if (reloadPlan != null && reloadPlan.hasChanges()) {
+            int badgeColor = reloadPlan.isReconnect() ? AMBER : INDIGO;
+            head.addView(chip(reloadBadgeText(reloadPlan), badgeColor, colorWithAlpha(badgeColor, 28)), end(6));
+        }
         int color = current.status == VntState.Status.RUNNING ? GREEN : current.status == VntState.Status.ERROR ? RED : AMBER;
         head.addView(chip(statusLabel(current.status), color, colorWithAlpha(color, 28)));
         card.addView(head);
@@ -620,8 +669,96 @@ public final class MainActivity extends AppCompatActivity {
             if (client.online() && client.direct()) direct++;
         }
         card.addView(text("在线  " + online + "       直连  " + direct + "       离线  " + (current.clients.size() - online), 12, false, textMuted()), top(12));
-        card.addView(text(current.message, 12, false, textMuted()), top(10));
+        if (current.message != null && !current.message.isBlank()) {
+            card.addView(text(current.message, 12, false, textMuted()), top(10));
+        }
+        if (activeProfile != null) {
+            LinearLayout actions = row();
+            Button reload = reloadPlan != null && reloadPlan.hasChanges()
+                    ? primary(reloadButtonText(reloadPlan))
+                    : ghost("重载");
+            reload.setOnClickListener(v -> requestReload(activeProfile, reloadPlan, true));
+            actions.addView(reload, end(8));
+            Button edit = ghost("编辑配置");
+            edit.setOnClickListener(v -> editProfile(activeProfile));
+            actions.addView(edit);
+            card.addView(actions, top(12));
+        }
         pageHost.addView(card);
+    }
+
+    private void routeModeQuickCard(VntState current) {
+        VntConfigStore.Profile activeProfile = current.profileId == null ? null : store.find(current.profileId);
+        if (activeProfile == null) return;
+        RootRouteMode activeMode = VntVpnService.activeRouteMode();
+        LinearLayout card = card();
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(text("路由与分流模式", 16, true, textStrong()), weighted());
+        head.addView(chip(routeModeLabel(activeMode), INDIGO, colorWithAlpha(INDIGO, 25)));
+        card.addView(head);
+        card.addView(text(routeModeDescription(activeMode), 12, false, textMuted()), top(8));
+
+        LinearLayout row1 = row();
+        row1.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.MANUAL, "按入栈"), weighted());
+        row1.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.DIRECT, "默认直连"), weightedWithStart());
+        row1.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.LAN, "仅内网"), weightedWithStart());
+        card.addView(row1, top(12));
+
+        LinearLayout row2 = row();
+        row2.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.FULL, "全局"), weighted());
+        row2.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.SMART, "智能分流"), weightedWithStart());
+        card.addView(row2, top(8));
+
+        pageHost.addView(card, top(16));
+    }
+
+    private Button routeModeButton(VntConfigStore.Profile profile, RootRouteMode activeMode,
+                                   RootRouteMode targetMode, String label) {
+        boolean selected = activeMode == targetMode;
+        Button button = selected ? primary(label) : ghost(label);
+        button.setTextSize(13);
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setEnabled(!selected);
+        if (!selected) {
+            button.setOnClickListener(v -> switchRouteModeHot(profile, targetMode));
+        }
+        return button;
+    }
+
+    private void switchRouteModeHot(VntConfigStore.Profile profile, RootRouteMode targetMode) {
+        try {
+            pendingQuickSwitchPrevious = profile;
+            VntConfigStore.Profile updated = profile.withRootRouteMode(targetMode);
+            store.save(updated);
+            toast("正在切换至「" + routeModeLabel(targetMode) + "」…");
+            VntVpnService.reload(this, updated);
+        } catch (Exception error) {
+            pendingQuickSwitchPrevious = null;
+            toast("切换路由模式失败：" + rootMessage(error));
+        }
+    }
+
+    private static String routeModeLabel(RootRouteMode mode) {
+        if (mode == null) return "按入栈配置";
+        return switch (mode) {
+            case MANUAL -> "按入栈配置";
+            case DIRECT -> "默认直连";
+            case LAN -> "仅内网";
+            case FULL -> "全局";
+            case SMART -> "智能分流";
+        };
+    }
+
+    private static String routeModeDescription(RootRouteMode mode) {
+        if (mode == null) mode = RootRouteMode.MANUAL;
+        return switch (mode) {
+            case MANUAL -> "严格按入栈配置和同步子网写入 VPN 路由（点击下方可不断连热切换）。";
+            case DIRECT -> "公网流量走本地直连，仅虚拟网段和内网子网经 VNT 隧道。";
+            case LAN -> "仅虚拟网段与非默认内网子网走隧道，忽略远端 0.0.0.0/0 出口。";
+            case FULL -> "除局域网与直连网段外全部 IPv4 流量走远端 VNT 网关，并屏蔽外部 IPv6 泄漏。";
+            case SMART -> "中国大陆 IP 与国内域名走本地直连，海外流量与海外 DNS 经远端 VNT 网关（无需 root）。";
+        };
     }
 
     private void peers(VntState current) {
@@ -770,8 +907,15 @@ public final class MainActivity extends AppCompatActivity {
             head.setGravity(Gravity.CENTER_VERTICAL);
             head.addView(text(profile.name, 16, true, textStrong()), weighted());
             boolean activeProfile = sessionActive && profile.id.equals(current.profileId);
+            ReloadPlan reloadPlan = activeProfile && current.status == VntState.Status.RUNNING
+                    ? VntVpnService.inspectReload(profile) : null;
             if (profile.isSubscription()) {
                 head.addView(chip("订阅链接", INDIGO, colorWithAlpha(INDIGO, 25)), end(8));
+            }
+            if (reloadPlan != null && reloadPlan.hasChanges()) {
+                int badgeColor = reloadPlan.isReconnect() ? AMBER : INDIGO;
+                head.addView(chip(reloadBadgeText(reloadPlan), badgeColor,
+                        colorWithAlpha(badgeColor, 25)), end(8));
             }
             if (activeProfile) {
                 int stateColor = current.status == VntState.Status.RUNNING ? GREEN : AMBER;
@@ -811,6 +955,13 @@ public final class MainActivity extends AppCompatActivity {
                 }
             }
             buttons.addView(connection, end(8));
+            if (activeProfile && current.status == VntState.Status.RUNNING) {
+                Button reload = reloadPlan != null && reloadPlan.hasChanges()
+                        ? primary(reloadButtonText(reloadPlan))
+                        : ghost("重载");
+                reload.setOnClickListener(v -> requestReload(profile, reloadPlan, true));
+                buttons.addView(reload, end(8));
+            }
             Button edit = ghost("编辑");
             edit.setOnClickListener(v -> editProfile(profile));
             buttons.addView(edit, end(8));
@@ -993,6 +1144,9 @@ public final class MainActivity extends AppCompatActivity {
         EditText ip = field(basic, "自定义虚拟 IP", config.optString("ip"), false,
                 "例如：10.26.0.2/24", "设置固定的本机虚拟 IPv4 地址和组网前缀。无服务器或多服务器时必填；单服务器可留空由服务端分配。填写 IPv4 或 CIDR；纯 IPv4 默认 /24，不能填写网段地址或广播地址。");
 
+        LinearLayout smartRouting = section(form, "路由与智能分流", true);
+        SmartRoutingFields manualSmart = addSmartRoutingFields(smartRouting, config);
+
         LinearLayout connect = section(form, "连接与打洞", false);
         CheckBox clientRelay = toggle(connect, "作为客户端中继", "允许其他 VNT 设备经本机转发流量",
                 "默认关闭。启用后可能消耗本机网络流量。", config.optBoolean("allow_client_relay"));
@@ -1053,10 +1207,12 @@ public final class MainActivity extends AppCompatActivity {
         network.addView(pickRow, top(9));
         boolean rooted = RootAccess.isPresent();
         String rootHint = rooted
-                ? "检测到 su。热点客户端只走与本机 VPN 相同的路由（虚拟网段、入栈和已同步网段）。入栈里有 0.0.0.0/0 时，热点的默认流量才进隧道，其余仍走系统共享。"
-                : "需要 root（Magisk/su）。当前设备未检测到 su，选项已置灰。无 root 请用「公布本机子网」。";
+                ? "按源 IPv4 匹配热点设备规则。未匹配的设备沿用本机路由模式。"
+                : "需要 root（Magisk/su）。当前设备未检测到 su，选项已置灰。本机智能分流/全局无需 root，请在上方「路由与智能分流」中设置。";
         CheckBox systemWifiGateway = toggle(network, "系统级 Wi‑Fi 子网接管", "需 root：热点流量跟随 VPN 路由",
                 rootHint, rooted && config.optBoolean("system_wifi_gateway"), rooted);
+        EditText lanPolicies = addLanPolicies(network, config, rooted);
+        CheckBox kernelNat = addKernelNat(network, config, rooted);
         if (rooted) {
             systemWifiGateway.setOnCheckedChangeListener((button, checked) -> {
                 if (checked) advertiseWifiSubnet.setChecked(true);
@@ -1108,9 +1264,9 @@ public final class MainActivity extends AppCompatActivity {
         });
 
         LinearLayout subnet = section(form, "子网路由（点对网）", false);
-        ListInput inputRoutes = new ListInput(subnet, "入栈网段", "例如：192.168.2.0/24,10.26.0.2",
-                "＋ 添加入栈网段", toList(config.optJSONArray("input")),
-                "配置在访问端。格式：目标 CIDR,出口节点虚拟 IP；重叠规则按最长前缀选择。");
+        ListInput inputRoutes = new ListInput(subnet, "自定义入栈网段", "例如：192.168.2.0/24,10.26.0.2",
+                "＋ 添加入栈网段", VntConfigStore.Profile.extractCustomInputRoutes(config.optJSONArray("input")),
+                "配置在访问端，仅填写具体子网（默认出口网关请在「路由与智能分流」中单独设置）。格式：目标 CIDR,出口节点虚拟 IP。");
         ListInput outputRoutes = new ListInput(subnet, "出栈允许网段", "例如：192.168.1.0/24",
                 "＋ 添加出栈网段", toList(config.optJSONArray("output")),
                 "配置在出口端，是点对网的授权边界。只开放确实需要访问的真实 IPv4 网段。");
@@ -1161,7 +1317,14 @@ public final class MainActivity extends AppCompatActivity {
         subscriptionPreview.setTextIsSelectable(true);
         subscriptionPreview.setVisibility(View.GONE);
         subscriptionSection.addView(subscriptionPreview, top(10));
+        LinearLayout subSmartRouting = section(subscriptionForm, "路由与智能分流", true);
+        SmartRoutingFields subSmart = addSmartRoutingFields(subSmartRouting, config);
         LinearLayout subNetwork = section(subscriptionForm, "网络设置", false);
+        CheckBox subGateway = toggle(subNetwork, "系统级 Wi‑Fi 子网接管", "需 root：热点流量跟随 VPN 路由",
+                "跟随本机路由模式，可为不同源地址指定不同策略。订阅下发的规则优先生效。",
+                rooted && config.optBoolean("system_wifi_gateway"), rooted);
+        EditText subLanPolicies = addLanPolicies(subNetwork, config, rooted);
+        CheckBox subKernelNat = addKernelNat(subNetwork, config, rooted);
         CheckBox clientRelaySub = toggle(subNetwork, "作为客户端中继", "允许其他 VNT 设备经本机转发流量",
                 "默认关闭。启用后可能消耗本机网络流量。", config.optBoolean("allow_client_relay"));
         CheckBox takeOverDnsSub = toggle(subNetwork, "VPN 接管 DNS", "通过 VNT 解析系统域名，默认开启",
@@ -1260,51 +1423,254 @@ public final class MainActivity extends AppCompatActivity {
         manualTab.setOnClickListener(v -> { subscriptionMode[0] = false; showSelectedPage.run(); });
         subscriptionTab.setOnClickListener(v -> { subscriptionMode[0] = true; showSelectedPage.run(); });
         showSelectedPage.run();
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        boolean editingRunning = existing != null
+                && VntVpnService.state().status == VntState.Status.RUNNING
+                && existing.id.equals(VntVpnService.state().profileId);
+        AlertDialog.Builder dialogBuilder = new AlertDialog.Builder(this)
                 .setTitle(existing == null ? "新建组网配置" : "编辑组网配置")
-                .setView(root).setNegativeButton("取消", null).setPositiveButton("保存", null).create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                .setView(root)
+                .setNegativeButton("取消", null);
+        if (editingRunning) {
+            dialogBuilder.setNeutralButton("仅保存", null)
+                    .setPositiveButton("保存并重载", null);
+        } else {
+            dialogBuilder.setPositiveButton("保存", null);
+        }
+        AlertDialog dialog = dialogBuilder.create();
+        java.util.function.Consumer<Boolean> saveAction = andReload -> {
             try {
+                VntConfigStore.Profile saved;
                 if (subscriptionMode[0]) {
+                    String rules = subLanPolicies.getText().toString();
+                    if (!rules.isBlank()) VntManager.validateLanPolicies(rules, "");
                     VntConfigStore.Profile profile = VntConfigStore.Profile.createSubscription(
                             subscriptionName.getText().toString(), subscription.getText().toString(), existing);
-                    store.save(profile.withClientRelay(clientRelaySub.isChecked()).withDns(new VpnDnsSettings(
-                            takeOverDns.isChecked(), dnsServers.getText().toString())));
-                    dialog.dismiss();
-                    render();
-                    return;
+                    RootRouteMode routeMode = RootRouteMode.values()[subSmart.mode().getSelectedItemPosition()];
+                    saved = profile.withSmartRouting(routeMode,
+                                    subSmart.defaultGateway().getText().toString(),
+                                    subSmart.domesticDns().getText().toString(),
+                                    subSmart.overseasDns().getText().toString(),
+                                    subSmart.directRoute().getText().toString(),
+                                    subSmart.directDomains().getText().toString(),
+                                    subSmart.overseasDomains().getText().toString(),
+                                    subSmart.geoipUrl().getText().toString())
+                            .withHotspotRules(subGateway.isChecked(), subKernelNat.isChecked(), rules)
+                            .withClientRelay(clientRelaySub.isChecked()).withDns(new VpnDnsSettings(
+                            takeOverDns.isChecked(), dnsServers.getText().toString()));
+                } else {
+                    int mtuValue = Integer.parseInt(mtu.getText().toString().trim());
+                    int certPosition = certMode.getSelectedItemPosition();
+                    String fingerprintValue = fingerprint.getText().toString().trim();
+                    if (certPosition == 2 && !fingerprintValue.matches("(?i)[0-9a-f]{64}")) {
+                        toast("证书指纹必须是 64 位十六进制 SHA-256 指纹");
+                        return;
+                    }
+                    if (allowIkev2.isChecked() && noTun.isChecked()) {
+                        toast("允许 IKEv2 客户端需要启用 TUN 虚拟网卡");
+                        return;
+                    }
+                    RootRouteMode routeMode = RootRouteMode.values()[manualSmart.mode().getSelectedItemPosition()];
+                    if (routeMode != RootRouteMode.MANUAL && noTun.isChecked()) {
+                        toast("路由分流模式需要启用 TUN 虚拟网卡");
+                        return;
+                    }
+                    String customInputJoined = inputRoutes.joined();
+                    for (String line : customInputJoined.split("\\r?\\n")) {
+                        if (VntConfigStore.Profile.isDefaultRouteEntry(line)) {
+                            toast("默认出口 (0.0.0.0/0) 请在「路由与智能分流 → 默认出口网关」中设置，无需写入自定义入栈网段");
+                            return;
+                        }
+                    }
+                    String rules = lanPolicies.getText().toString();
+                    if (!rules.isBlank()) VntManager.validateLanPolicies(rules, ip.getText().toString().trim());
+                    String certValue = certPosition == 1 ? "standard" : certPosition == 2 ? "finger:" + fingerprintValue : "skip";
+                    VntConfigStore.Profile profile = VntConfigStore.Profile.create(name.getText().toString(), servers.joined(),
+                            code.getText().toString(), password.getText().toString(), deviceId.getText().toString(),
+                            device.getText().toString(), ip.getText().toString(), mtuValue, compress.isChecked(), rtx.isChecked(),
+                            fec.isChecked(), noPunch.isChecked(), noBroadcast.isChecked(), allowIkev2.isChecked(), noTun.isChecked(),
+                            peerAddresses.joined(), turns.joined(), punchModels.joined(), outputRoutes.joined(), customInputJoined,
+                            subnetMappings.joined(), autoSyncSubnet.isChecked(), advertiseWifiSubnet.isChecked(),
+                            systemWifiGateway.isChecked(), certValue,
+                            tunnelPort.getText().toString(), portMappings.joined(), allowMapping.isChecked(), udpStuns.joined(), tcpStuns.joined(),
+                            chosenSubnets.get(0));
+                    if (existing != null) profile = profile.withId(existing.id);
+                    saved = profile.withSmartRouting(routeMode,
+                                    manualSmart.defaultGateway().getText().toString(),
+                                    manualSmart.domesticDns().getText().toString(),
+                                    manualSmart.overseasDns().getText().toString(),
+                                    manualSmart.directRoute().getText().toString(),
+                                    manualSmart.directDomains().getText().toString(),
+                                    manualSmart.overseasDomains().getText().toString(),
+                                    manualSmart.geoipUrl().getText().toString())
+                            .withHotspotRules(systemWifiGateway.isChecked(), kernelNat.isChecked(), rules)
+                            .withClientRelay(clientRelay.isChecked()).withDns(new VpnDnsSettings(
+                            takeOverDns.isChecked(), dnsServers.getText().toString()));
                 }
-                int mtuValue = Integer.parseInt(mtu.getText().toString().trim());
-                int certPosition = certMode.getSelectedItemPosition();
-                String fingerprintValue = fingerprint.getText().toString().trim();
-                if (certPosition == 2 && !fingerprintValue.matches("(?i)[0-9a-f]{64}")) {
-                    toast("证书指纹必须是 64 位十六进制 SHA-256 指纹");
-                    return;
-                }
-                if (allowIkev2.isChecked() && noTun.isChecked()) {
-                    toast("允许 IKEv2 客户端需要启用 TUN 虚拟网卡");
-                    return;
-                }
-                String certValue = certPosition == 1 ? "standard" : certPosition == 2 ? "finger:" + fingerprintValue : "skip";
-                VntConfigStore.Profile profile = VntConfigStore.Profile.create(name.getText().toString(), servers.joined(),
-                        code.getText().toString(), password.getText().toString(), deviceId.getText().toString(),
-                        device.getText().toString(), ip.getText().toString(), mtuValue, compress.isChecked(), rtx.isChecked(),
-                        fec.isChecked(), noPunch.isChecked(), noBroadcast.isChecked(), allowIkev2.isChecked(), noTun.isChecked(),
-                        peerAddresses.joined(), turns.joined(), punchModels.joined(), outputRoutes.joined(), inputRoutes.joined(),
-                        subnetMappings.joined(), autoSyncSubnet.isChecked(), advertiseWifiSubnet.isChecked(),
-                        systemWifiGateway.isChecked(), certValue,
-                        tunnelPort.getText().toString(), portMappings.joined(), allowMapping.isChecked(), udpStuns.joined(), tcpStuns.joined(),
-                        chosenSubnets.get(0));
-                if (existing != null) profile = profile.withId(existing.id);
-                store.save(profile.withClientRelay(clientRelay.isChecked()).withDns(new VpnDnsSettings(
-                        takeOverDns.isChecked(), dnsServers.getText().toString())));
+                store.save(saved);
                 dialog.dismiss();
-                render();
+                if (andReload && editingRunning) {
+                    requestReload(saved, null, false);
+                } else {
+                    render();
+                }
             } catch (Exception error) { toast(error.getMessage() == null ? "配置内容无效" : error.getMessage()); }
-        }));
+        };
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> saveAction.accept(editingRunning));
+            if (editingRunning) {
+                Button neutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                if (neutral != null) neutral.setOnClickListener(v -> saveAction.accept(false));
+            }
+        });
         dialog.show();
         if (dialog.getWindow() != null) dialog.getWindow().setLayout(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    }
+
+    private record SmartRoutingFields(
+            Spinner mode,
+            EditText defaultGateway,
+            EditText domesticDns,
+            EditText overseasDns,
+            EditText directRoute,
+            EditText directDomains,
+            EditText overseasDomains,
+            EditText geoipUrl) { }
+
+    private SmartRoutingFields addSmartRoutingFields(LinearLayout form, JSONObject config) {
+        Spinner spinner = new Spinner(this);
+        spinner.setAdapter(spinnerAdapter(new String[] {
+                "按入栈配置", "默认直连", "仅内网", "全局", "智能分流"
+        }));
+        RootRouteMode initialMode = RootRouteMode.parse(config.optString("android_root_route_mode"));
+        spinner.setSelection(initialMode.ordinal());
+        form.addView(text("IPv4 路由模式", 14, true, textStrong()), top(6));
+        form.addView(spinnerBox(spinner), top(5));
+        form.addView(text("无需 root，支持热重载切换。智能分流内置 GeoIP 与分流 DNS。",
+                11, false, textMuted()), top(5));
+
+        String initialGateway = VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input"));
+        LinearLayout gatewayBox = column();
+        gatewayBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        gatewayBox.setBackground(round(colorWithAlpha(INDIGO, dark ? 26 : 16), 10, colorWithAlpha(INDIGO, 70), 1));
+        fieldLabel(gatewayBox, "默认出口网关（远端 VNT 节点 IP）",
+                "全局和智能分流模式下的默认公网出口节点虚拟 IP（独立管理，不会出现在下方自定义入栈网段中）。请确保远端节点在 output 中放行了 0.0.0.0/0；留空时若开启「自动同步节点子网」将自动使用远端上报的默认出口。");
+        LinearLayout gatewayRow = row();
+        gatewayRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText defaultGateway = input(initialGateway, false, "例如：10.26.0.2（留空可自动同步）");
+        gatewayRow.addView(defaultGateway, weighted());
+        List<VntApi.ClientInfo> selectablePeers = selectableGatewayPeers();
+        if (!selectablePeers.isEmpty()) {
+            Button pick = ghost("选节点");
+            pick.setTextSize(12);
+            pick.setOnClickListener(v -> showGatewayPickerDialog(selectablePeers, defaultGateway));
+            LinearLayout.LayoutParams pickParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pickParams.leftMargin = dp(8);
+            gatewayRow.addView(pick, pickParams);
+        }
+        gatewayBox.addView(gatewayRow, top(6));
+        gatewayBox.addView(text("独立管理，不会混入下方「自定义入栈网段」。请确保远端节点放行了 0.0.0.0/0。",
+                11, false, textMuted()), top(5));
+        form.addView(gatewayBox, top(10));
+
+        Runnable updateGatewayVisibility = () -> {
+            RootRouteMode selected = RootRouteMode.values()[spinner.getSelectedItemPosition()];
+            boolean show = selected == RootRouteMode.SMART
+                    || selected == RootRouteMode.FULL
+                    || !defaultGateway.getText().toString().trim().isEmpty();
+            gatewayBox.setVisibility(show ? View.VISIBLE : View.GONE);
+        };
+        updateGatewayVisibility.run();
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                updateGatewayVisibility.run();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        EditText domesticDns = field(form, "国内 DNS 服务器",
+                String.join(", ", toList(config.optJSONArray("domestic_dns"))), false,
+                "留空默认 223.5.5.5, 119.29.29.29",
+                "智能分流模式下用于解析国内域名的上游 IPv4 DNS，多个用逗号或空格分隔。直接走本机物理网络，不经过 VNT 隧道。");
+        EditText overseasDns = field(form, "海外 DNS 服务器",
+                String.join(", ", toList(config.optJSONArray("overseas_dns"))), false,
+                "留空默认 8.8.8.8, 1.1.1.1",
+                "智能分流与全局模式下用于解析海外域名的上游 IPv4 DNS，多个用逗号或空格分隔。经 VNT 隧道由远端出口转发，防污染。");
+        EditText directRoute = field(form, "直连网段（排除规则）",
+                String.join("\n", toList(config.optJSONArray("direct_route"))), false,
+                "每行一条 CIDR，如 100.64.0.0/10",
+                "智能分流或全局模式下强制绕过 VPN 走本地直连的目标 IPv4 网段。");
+        directRoute.setSingleLine(false);
+        EditText directDomains = field(form, "强制直连域名",
+                String.join("\n", toList(config.optJSONArray("direct_domains"))), false,
+                "每行一条，如 example.cn 或 full:api.example.com",
+                "智能分流模式下始终使用国内 DNS 解析的域名，支持子域名匹配与 full: 精确匹配。");
+        directDomains.setSingleLine(false);
+        EditText overseasDomains = field(form, "强制海外域名",
+                String.join("\n", toList(config.optJSONArray("overseas_domains"))), false,
+                "每行一条，如 openai.com 或 full:claude.ai",
+                "智能分流模式下始终使用海外 DNS 解析并屏蔽 AAAA 的域名。");
+        overseasDomains.setSingleLine(false);
+        EditText geoipUrl = field(form, "GeoIP 规则地址（可选）",
+                config.optString("geoip_url", ""), false,
+                "留空使用内置 china_ip_list",
+                "自定义中国大陆 IP CIDR 列表下载 URL；留空则使用内置规则。");
+
+        return new SmartRoutingFields(spinner, defaultGateway, domesticDns, overseasDns, directRoute,
+                directDomains, overseasDomains, geoipUrl);
+    }
+
+    private List<VntApi.ClientInfo> selectableGatewayPeers() {
+        VntState current = VntVpnService.state();
+        if (current.status != VntState.Status.RUNNING || current.clients.isEmpty()) return Collections.emptyList();
+        List<VntApi.ClientInfo> peers = new ArrayList<>();
+        for (VntApi.ClientInfo client : current.clients) {
+            if (client.ip() == null || client.ip().isBlank()) continue;
+            if (client.ip().equals(current.ip)) continue;
+            peers.add(client);
+        }
+        return peers;
+    }
+
+    private void showGatewayPickerDialog(List<VntApi.ClientInfo> peers, EditText targetField) {
+        String[] labels = new String[peers.size() + 1];
+        labels[0] = "不指定（留空，使用自动同步出口）";
+        for (int i = 0; i < peers.size(); i++) {
+            VntApi.ClientInfo peer = peers.get(i);
+            String title = peer.name().isEmpty() ? "未命名设备" : peer.name();
+            String onlineTag = peer.online() ? "在线" : "离线";
+            labels[i + 1] = title + " · " + peer.ip() + "（" + onlineTag + "）";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择默认出口网关")
+                .setItems(labels, (dialog, which) -> {
+                    if (which == 0) targetField.setText("");
+                    else targetField.setText(peers.get(which - 1).ip());
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private EditText addLanPolicies(LinearLayout form, JSONObject config, boolean rooted) {
+        JSONArray rows = config.optJSONArray("lan_policies");
+        List<String> saved = new ArrayList<>();
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) saved.add(rows.optString(i));
+        }
+        EditText field = field(form, "子网设备规则", String.join("\n", saved), false,
+                "192.168.43.10 full 10.26.0.2",
+                "每行：源 IPv4、CIDR 或地址段 + direct、lan、smart、full 或 tunnel + 远端 VNT 网关。"
+                        + "direct 可省略网关。需启用系统级热点接管。");
+        field.setSingleLine(false);
+        field.setEnabled(rooted);
+        return field;
+    }
+
+    private CheckBox addKernelNat(LinearLayout form, JSONObject config, boolean rooted) {
+        return toggle(form, "热点内核 NAT", "默认开启，需 root 热点接管，支持热重载",
+                "热点设备经过 VNT 时使用手机的虚拟 IP。关闭后保留设备源地址，远端网关需要热点网段的回程路由。",
+                config.optBoolean("android_kernel_nat", true), rooted);
     }
 
     private void showLocalSubnetDialog(List<WifiSubnet.LocalSubnet> detected,
@@ -1586,7 +1952,50 @@ public final class MainActivity extends AppCompatActivity {
 
     private void clearPendingStart() {
         pendingProfile = null;
+        pendingReloadProfile = null;
         pendingSubscriptionConfig = null;
+    }
+
+    private static String reloadBadgeText(ReloadPlan plan) {
+        if (plan.isReconnect()) return "配置变更 · 需重连";
+        if (plan.isDeviceRestart()) return "配置变更 · 重建网卡";
+        return "配置变更 · 可热重载";
+    }
+
+    private static String reloadButtonText(ReloadPlan plan) {
+        return plan.isReconnect() ? "应用重连" : "重载";
+    }
+
+    private void requestReload(VntConfigStore.Profile profile, @Nullable ReloadPlan plan,
+                               boolean confirmReconnect) {
+        if (confirmReconnect && plan != null && plan.isReconnect()) {
+            List<String> fields = plan.getReconnectFields();
+            String message = fields.isEmpty()
+                    ? "检测到底层参数变化，重载将自动重建 “" + profile.name + "” 的连接。确定继续吗？"
+                    : "检测到修改了 " + String.join("、", fields) + "，重载将自动在进程内重建 “"
+                    + profile.name + "” 的连接。确定继续吗？";
+            new AlertDialog.Builder(this)
+                    .setTitle("重载并重建连接")
+                    .setMessage(message)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("继续重载", (d, w) -> dispatchReload(profile))
+                    .show();
+            return;
+        }
+        dispatchReload(profile);
+    }
+
+    private void dispatchReload(VntConfigStore.Profile profile) {
+        if (VntVpnService.reloadNeedsVpnPermission(profile)) {
+            Intent prepare = VpnService.prepare(this);
+            if (prepare != null) {
+                pendingReloadProfile = profile;
+                vpnPermission.launch(prepare);
+                return;
+            }
+        }
+        toast("正在重载配置…");
+        VntVpnService.reload(this, profile);
     }
 
     private void confirmStop() {

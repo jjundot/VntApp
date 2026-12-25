@@ -26,6 +26,8 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import com.vnt.ChangeApplyResult;
 import com.vnt.NetworkResult;
+import com.vnt.ReloadPlan;
+import com.vnt.ReloadReport;
 import com.vnt.RuntimeChange;
 import com.vnt.RuntimeEvent;
 import com.vnt.VntApi;
@@ -40,6 +42,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -49,8 +52,10 @@ import java.util.concurrent.TimeUnit;
 
 public final class VntVpnService extends VpnService {
     static final String ACTION_STATE = "com.rustvnt.vntapp.STATE";
+    static final String ACTION_RELOAD_RESULT = "com.rustvnt.vntapp.RELOAD_RESULT";
     private static final String ACTION_START = "com.rustvnt.vntapp.START";
     private static final String ACTION_STOP = "com.rustvnt.vntapp.STOP";
+    private static final String ACTION_RELOAD = "com.rustvnt.vntapp.RELOAD";
     private static final String CHANNEL_ID = "vnt_connection";
     private static final int NOTIFICATION_ID = 1207;
     private static final String ACTIVE_PREFS = "vnt_active_connection";
@@ -111,9 +116,18 @@ public final class VntVpnService extends VpnService {
     private volatile VpnDnsSettings activeDns = VpnDnsSettings.DEFAULT;
     private String activeConfigJson;
     private boolean activeAllowIkev2;
+    private boolean hotspotKernelNat = true;
     private String activeIp;
     private int activePrefixLen;
-    private List<String> activeSubnetRoutes = Collections.emptyList();
+    private String activeVirtualIpv6;
+    private int activeVirtualIpv6PrefixLen = 96;
+    private volatile RootRouteMode rootRouteMode = RootRouteMode.MANUAL;
+    private RootIpv6Guard ipv6Guard;
+    private volatile RootRoutePlan rootRoutePlan;
+    private RootRoutePlan vpnRoutePlan;
+    private RootAccess.Session advancedGateway;
+    private GatewayPlan installedGateway;
+    private List<String> rootLocalSubnets = List.of();
     /** 系统级热点接管：表 201 与当前 VpnRouteSet 保持一致。 */
     private volatile boolean systemGatewayEnabled;
     private volatile List<String> gatewayTunCidrs = Collections.emptyList();
@@ -123,7 +137,13 @@ public final class VntVpnService extends VpnService {
     private final BroadcastReceiver tetherWatcher = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (worker == null || worker.isShutdown()) return;
-            worker.execute(() -> installSystemGateway());
+            worker.execute(() -> {
+                try {
+                    installSystemGateway();
+                } catch (Exception error) {
+                    handleRuntimeLoopExit(rootMessage(error));
+                }
+            });
         }
     };
     private final Map<String, VntApi.Traffic> trafficSamples = new HashMap<>();
@@ -131,8 +151,31 @@ public final class VntVpnService extends VpnService {
     private volatile boolean cancellationRequested;
     private String activeProfileId;
     private String activeSubscription;
+    private String activeSubscriptionRemoteJson;
     private String subscriptionInstanceId;
     private volatile boolean runtimeExitReported;
+    private volatile PendingReloadContext pendingReloadContext;
+
+    private record PendingReloadContext(
+            String profileId,
+            String profileName,
+            String rawJson,
+            String resolvedConfigJson,
+            VpnDnsSettings dns,
+            RootRouteMode rootRouteMode,
+            boolean systemGatewayEnabled,
+            boolean hotspotKernelNat,
+            boolean allowIkev2,
+            List<String> rootLocalSubnets) { }
+
+    private record ResolvedConfig(
+            String json,
+            RootRouteMode rootRouteMode,
+            boolean systemGatewayEnabled,
+            boolean hotspotKernelNat,
+            boolean allowIkev2,
+            boolean requiresTun,
+            List<String> localSubnets) { }
 
     static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
 
@@ -186,6 +229,45 @@ public final class VntVpnService extends VpnService {
 
     static void stop(Context context) {
         context.startService(new Intent(context, VntVpnService.class).setAction(ACTION_STOP));
+    }
+
+    static void reload(Context context, VntConfigStore.Profile profile) {
+        Intent intent = new Intent(context, VntVpnService.class)
+                .setAction(ACTION_RELOAD)
+                .putExtra("id", profile.id)
+                .putExtra("name", profile.name)
+                .putExtra("json", profile.json)
+                .putExtra("subscription", profile.subscription)
+                .putExtra("vpn_dns_enabled", profile.dns.enabled)
+                .putExtra("vpn_dns_servers", profile.dns.customServers);
+        ContextCompat.startForegroundService(context, intent);
+    }
+
+    /** 预判将指定配置应用到当前运行中实例的影响级别（不阻塞于 nextEvent）。 */
+    static ReloadPlan inspectReload(VntConfigStore.Profile profile) {
+        VntVpnService service = instance.get();
+        if (service == null || profile == null || state.status != VntState.Status.RUNNING) return null;
+        VntNetwork current = service.network;
+        if (current == null || !profile.id.equals(service.activeProfileId)) return null;
+        return service.inspectReloadInternal(current, profile);
+    }
+
+    /** 判断重载是否因从无网卡切换到 TUN 模式而需要先申请 VPN 权限。 */
+    static boolean reloadNeedsVpnPermission(VntConfigStore.Profile profile) {
+        VntVpnService service = instance.get();
+        if (service == null || profile == null || service.tunActive) return false;
+        if (profile.isSubscription()) return true;
+        return !"no".equalsIgnoreCase(profile.config().optString("device_mode", "tun").trim());
+    }
+
+    static RootRouteMode activeRouteMode() {
+        VntVpnService service = instance.get();
+        return service == null ? RootRouteMode.MANUAL : service.rootRouteMode;
+    }
+
+    static boolean isTunActive() {
+        VntVpnService service = instance.get();
+        return service != null && service.tunActive;
     }
 
     @Override public void onCreate() {
@@ -388,6 +470,15 @@ public final class VntVpnService extends VpnService {
             worker.execute(() -> connect(id, name, json, subscription, instanceId,
                     prefetchedSubscriptionConfig, dns));
         }
+        if (ACTION_RELOAD.equals(action)) {
+            String id = intent.getStringExtra("id");
+            String name = intent.getStringExtra("name");
+            String json = intent.getStringExtra("json");
+            String subscription = intent.getStringExtra("subscription");
+            VpnDnsSettings dns = new VpnDnsSettings(intent.getBooleanExtra("vpn_dns_enabled", true),
+                    intent.getStringExtra("vpn_dns_servers"));
+            worker.execute(() -> performReload(id, name, json, subscription, dns));
+        }
         return START_STICKY;
     }
 
@@ -417,9 +508,10 @@ public final class VntVpnService extends VpnService {
                 if (remote.optString("network_code").trim().isEmpty()) {
                     remote.put("network_code", fetched.optString("networkCode"));
                 }
-                boolean clientRelay = new JSONObject(json).optBoolean("allow_client_relay");
-                json = SubscriptionConfig.runtime(remote, activeSubscription, subscriptionInstanceId)
-                        .put("allow_client_relay", clientRelay).toString();
+                activeSubscriptionRemoteJson = remote.toString();
+                json = mergeSubscriptionLocal(remote, json, activeSubscription, subscriptionInstanceId);
+            } else {
+                activeSubscriptionRemoteJson = null;
             }
             startResolvedInstance(id, name, json);
         } catch (Throwable error) {
@@ -463,57 +555,41 @@ public final class VntVpnService extends VpnService {
                 SUBSCRIPTION_FETCH_RETRY_MS);
     }
 
-    private void startResolvedInstance(String id, String name, String json) throws Exception {
-        json = applyWifiSubnetModes(json);
-        activeConfigJson = json;
-        JSONObject config = new JSONObject(json);
-        activeSubnetRoutes = arrayStrings(config.optJSONArray("input"));
-        activeAllowIkev2 = config.optBoolean("allow_ikev2", false);
-        long generation = ++runtimeGeneration;
-        VntNetwork created = VntManager.createNetwork(json);
-        if (created == null) throw new IllegalStateException("Rust 核心无法创建网络实例");
-        network = created;
-        // createNetwork 时底层已在后台连接服务器并注册：网络已配置则立即返回，
-        // 否则等待注册结果返回网段信息
-        NetworkResult registered = created.getNetwork();
-        if (cancellationRequested) throw new IllegalStateException("启动已取消");
-        activeIp = registered.getIp();
-        activePrefixLen = registered.getPrefixLen();
-        establishedCidr = registered.toCidr();
-
-        if (!created.isNoTun()) {
-            ParcelFileDescriptor established = establishVpn(name, json,
-                    registered.getIp(), registered.getPrefixLen());
-            if (established == null) throw new IllegalStateException("Android 未能建立 VPN 接口");
-            int tunFd = established.detachFd();
-            created.startTun(tunFd);
-            tunActive = true;
-            if (systemGatewayEnabled) {
-                installSystemGateway();
-                startGatewayWatch();
-            }
-        } else if (systemGatewayEnabled) {
-            Log.w("VNT", "无虚拟网卡模式不能把热点流量送入 VNT");
+    private static String mergeSubscriptionLocal(JSONObject remote, String localJson,
+                                                 String subscription, String instanceId) throws Exception {
+        JSONObject local = new JSONObject(localJson == null || localJson.isBlank() ? "{}" : localJson);
+        JSONObject resolved = SubscriptionConfig.runtime(remote, subscription, instanceId)
+                .put("allow_client_relay", local.optBoolean("allow_client_relay"))
+                .put("android_root_route_mode", local.optString("android_root_route_mode"))
+                .put("android_kernel_nat", local.optBoolean("android_kernel_nat", true))
+                .put("system_wifi_gateway", local.optBoolean("system_wifi_gateway"));
+        if (!remote.has("lan_policies") && local.has("lan_policies")) {
+            resolved.put("lan_policies", local.getJSONArray("lan_policies"));
         }
-
-        api = created.getApi();
-        networkEvents.post(() -> scheduleUnderlayRefresh(false));
-        startRuntimeListener(created, generation);
-        getSharedPreferences(ACTIVE_PREFS, MODE_PRIVATE).edit()
-                .putString("json", json).apply();
-        VntState running = readState(id, name, activeIp);
-        publish(running);
-        startForeground(NOTIFICATION_ID, notification("已连接 · " + activeIp, true));
-        startRefreshing();
+        for (String listKey : new String[] {
+                "input", "domestic_dns", "overseas_dns", "direct_route", "direct_domains", "overseas_domains"
+        }) {
+            if (!remote.has(listKey) && local.has(listKey)) {
+                resolved.put(listKey, local.getJSONArray(listKey));
+            }
+        }
+        if (!remote.has("geoip_url") && !local.optString("geoip_url", "").trim().isEmpty()) {
+            resolved.put("geoip_url", local.optString("geoip_url").trim());
+        }
+        return resolved.toString();
     }
 
-    /**
-     * 模式 1：无 root，把选中的本机网段并入出栈，走 VNT 内置 NAT。
-     * 模式 2：system_wifi_gateway，要求 root，对同一组网段做内核转发和 iptables NAT（no_nat）。
-     * 未保存过选择的旧配置：有热点用热点，否则用 Wi‑Fi 客户端。
-     */
-    private String applyWifiSubnetModes(String json) throws Exception {
-        JSONObject config = new JSONObject(json);
+    private ResolvedConfig resolveConfig(String rawJson, String subscription, VpnDnsSettings dns,
+                                         boolean enforceRoot) throws Exception {
+        String baseJson = rawJson;
+        if (subscription != null && !subscription.isBlank()) {
+            if (activeSubscriptionRemoteJson == null || activeSubscriptionRemoteJson.isBlank()) {
+                throw new IllegalStateException("缺少当前订阅配置基底");
+            }
+            baseJson = mergeSubscriptionLocal(new JSONObject(activeSubscriptionRemoteJson),
+                    rawJson, subscription, subscriptionInstanceId);
+        }
+        JSONObject config = new JSONObject(baseJson);
         boolean systemGateway = config.optBoolean("system_wifi_gateway", false);
         boolean advertise = config.optBoolean("advertise_wifi_subnet", false) || systemGateway;
         List<WifiSubnet.LocalSubnet> present = WifiSubnet.enumerate(this);
@@ -522,9 +598,8 @@ public final class VntVpnService extends VpnService {
         for (String skipped : resolution.skipped()) {
             Log.i("VNT", "跳过未出现的本机网段: " + skipped);
         }
-        systemGatewayEnabled = systemGateway;
         if (systemGateway) {
-            if (!RootAccess.canExecute()) {
+            if (enforceRoot && !RootAccess.canExecute()) {
                 throw new IllegalStateException(
                         "系统级 Wi‑Fi 子网接管需要 root。请授予 su 权限，或改用「公布本机子网」。");
             }
@@ -534,7 +609,6 @@ public final class VntVpnService extends VpnService {
             config.put("no_nat", true);
             advertise = true;
         } else {
-            SystemWifiGateway.disableQuietly();
             config.remove("no_nat");
         }
         if (advertise && !resolution.matched().isEmpty()) {
@@ -546,7 +620,243 @@ public final class VntVpnService extends VpnService {
             for (String value : merged) output.put(value);
             config.put("output", output);
         }
-        return config.toString();
+        RootRouteMode parsedRootMode = RootRouteMode.parse(config.optString("android_root_route_mode"));
+        boolean parsedKernelNat = config.optBoolean("android_kernel_nat", true);
+        if (parsedRootMode != RootRouteMode.MANUAL && dns.enabled
+                && !dns.customServers.isEmpty() && !config.has("overseas_dns")) {
+            config.put("overseas_dns", new JSONArray(dns.servers()));
+        }
+        boolean allowIkev2 = config.optBoolean("allow_ikev2", false);
+        boolean requiresTun = !"no".equalsIgnoreCase(config.optString("device_mode", "tun").trim());
+        List<String> localSubnets = new ArrayList<>();
+        if (parsedRootMode != RootRouteMode.MANUAL || systemGateway) {
+            for (WifiSubnet.LocalSubnet subnet : present) {
+                localSubnets.add(subnet.cidr().value());
+            }
+        }
+        return new ResolvedConfig(config.toString(), parsedRootMode, systemGateway,
+                parsedKernelNat, allowIkev2, requiresTun, List.copyOf(localSubnets));
+    }
+
+    private void startResolvedInstance(String id, String name, String json) throws Exception {
+        ResolvedConfig resolved = resolveConfig(json, null, activeDns, true);
+        systemGatewayEnabled = resolved.systemGatewayEnabled();
+        if (!systemGatewayEnabled) {
+            SystemWifiGateway.disableQuietly();
+        }
+        rootRouteMode = resolved.rootRouteMode();
+        hotspotKernelNat = resolved.hotspotKernelNat();
+        json = resolved.json();
+        JSONObject config = new JSONObject(json);
+        activeConfigJson = json;
+        activeAllowIkev2 = resolved.allowIkev2();
+        long generation = ++runtimeGeneration;
+        VntNetwork created = VntManager.createNetwork(json);
+        if (created == null) throw new IllegalStateException("Rust 核心无法创建网络实例");
+        network = created;
+        // createNetwork 时底层已在后台连接服务器并注册：网络已配置则立即返回，
+        // 否则等待注册结果返回网段信息
+        NetworkResult registered = created.getNetwork();
+        if (cancellationRequested) throw new IllegalStateException("启动已取消");
+        activeIp = registered.getIp();
+        activePrefixLen = registered.getPrefixLen();
+        activeVirtualIpv6 = registered.getVirtualIpv6();
+        activeVirtualIpv6PrefixLen = registered.getVirtualIpv6PrefixLen();
+        establishedCidr = registered.toCidr();
+
+        if (!created.isNoTun()) {
+            if (rootRouteMode != RootRouteMode.MANUAL || systemGatewayEnabled) {
+                rootLocalSubnets = resolved.localSubnets();
+                rootRoutePlan = loadRootPlan(created, false, false);
+                if (systemGatewayEnabled) {
+                    ipv6Guard = RootIpv6Guard.start();
+                }
+            }
+            ParcelFileDescriptor established = establishVpn(name, config, registered, rootRoutePlan);
+            if (established == null) throw new IllegalStateException("Android 未能建立 VPN 接口");
+            int tunFd = established.detachFd();
+            created.startTun(tunFd);
+            tunActive = true;
+            if (rootRoutePlan != null) {
+                applyRootPlan(created);
+            }
+            if (systemGatewayEnabled || ipv6Guard != null) {
+                startGatewayWatch();
+            }
+        } else if (rootRouteMode != RootRouteMode.MANUAL) {
+            throw new IllegalStateException("路由分流模式需要启用 TUN 虚拟网卡");
+        } else if (systemGatewayEnabled) {
+            Log.w("VNT", "无虚拟网卡模式不能把热点流量送入 VNT");
+        }
+
+        api = created.getApi();
+        networkEvents.post(() -> scheduleUnderlayRefresh(false));
+        startRuntimeListener(created, generation);
+        VntState running = readState(id, name, activeIp);
+        publish(running);
+        startForeground(NOTIFICATION_ID, notification("已连接 · " + activeIp, true));
+        startRefreshing();
+    }
+
+    private ReloadPlan inspectReloadInternal(VntNetwork current, VntConfigStore.Profile profile) {
+        try {
+            String nextSub = profile.isSubscription() ? profile.subscription : null;
+            if (!Objects.equals(activeSubscription, nextSub)) {
+                return ReloadPlan.of(ReloadPlan.Impact.RECONNECT,
+                        List.of("subscription"), List.of("instance"));
+            }
+            ResolvedConfig resolved = resolveConfig(profile.json, nextSub, profile.dns, false);
+            if (tunActive != resolved.requiresTun()) {
+                return ReloadPlan.of(ReloadPlan.Impact.RECONNECT,
+                        List.of("device_mode"), List.of("instance"));
+            }
+            ReloadPlan corePlan = current.inspectReload(resolved.json());
+            if (corePlan.isReconnect()) return corePlan;
+
+            boolean dnsChanged = tunActive && !Objects.equals(profile.dns, activeDns);
+            boolean routeModeChanged = tunActive && resolved.rootRouteMode() != rootRouteMode;
+            boolean gatewayChanged = resolved.systemGatewayEnabled() != systemGatewayEnabled;
+            boolean kernelNatChanged = (resolved.systemGatewayEnabled() || systemGatewayEnabled)
+                    && resolved.hotspotKernelNat() != hotspotKernelNat;
+            boolean nameChanged = !Objects.equals(profile.name, activeProfileName);
+
+            List<String> categories = new ArrayList<>(corePlan.getChangedCategories());
+            if (dnsChanged && !categories.contains("dns")) categories.add("dns");
+            if ((routeModeChanged || gatewayChanged || kernelNatChanged) && !categories.contains("routes")) {
+                categories.add("routes");
+            }
+            if (nameChanged && !categories.contains("device")) categories.add("device");
+
+            if (corePlan.isDeviceRestart() || dnsChanged || routeModeChanged
+                    || (tunActive && gatewayChanged)) {
+                return ReloadPlan.of(ReloadPlan.Impact.DEVICE_RESTART, List.of(), categories);
+            }
+            if (corePlan.isHot() || kernelNatChanged || nameChanged) {
+                return ReloadPlan.of(ReloadPlan.Impact.HOT, List.of(), categories);
+            }
+            return ReloadPlan.of(ReloadPlan.Impact.NONE, List.of(), List.of());
+        } catch (Throwable error) {
+            Log.w("VNT", "预判热重载影响失败: " + rootMessage(error));
+            return null;
+        }
+    }
+
+    private void performReload(String id, String name, String rawJson, String subscription,
+                               VpnDnsSettings nextDns) {
+        VntNetwork currentNetwork = network;
+        if (state.status != VntState.Status.RUNNING || currentNetwork == null
+                || id == null || !id.equals(activeProfileId)) {
+            publishReloadResult(false, "error", "当前没有运行中的匹配实例");
+            return;
+        }
+        String nextSub = subscription == null || subscription.isBlank() ? null : subscription;
+        try {
+            nextDns.servers();
+            boolean subChanged = !Objects.equals(activeSubscription, nextSub);
+            if (subChanged) {
+                String instanceId = nextSub == null ? "" : SubscriptionConfig.newInstanceId();
+                saveActivePrefs(id, name, rawJson, nextSub, instanceId, nextDns);
+                connect(id, name, rawJson, nextSub, instanceId, null, nextDns);
+                if (state.status == VntState.Status.RUNNING) {
+                    publishReloadResult(true, "instance_rebuilt", "已按新订阅链接重新建立连接");
+                } else {
+                    publishReloadResult(false, "error", state.message);
+                }
+                return;
+            }
+            ResolvedConfig resolved = resolveConfig(rawJson, nextSub, nextDns, true);
+            if (resolved.rootRouteMode() != RootRouteMode.MANUAL && !resolved.requiresTun()) {
+                throw new IllegalStateException("路由分流模式需要启用 TUN 虚拟网卡");
+            }
+            if (needsFullRestartForReload(resolved)) {
+                String instanceId = nextSub == null ? ""
+                        : subscriptionInstanceId == null || subscriptionInstanceId.isBlank()
+                        ? SubscriptionConfig.newInstanceId() : subscriptionInstanceId;
+                saveActivePrefs(id, name, rawJson, nextSub, instanceId, nextDns);
+                connect(id, name, rawJson, nextSub, instanceId, null, nextDns);
+                if (state.status == VntState.Status.RUNNING) {
+                    publishReloadResult(true, "instance_rebuilt", "已重新建立连接");
+                } else {
+                    publishReloadResult(false, "error", state.message);
+                }
+                return;
+            }
+
+            boolean dnsChanged = tunActive && !Objects.equals(nextDns, activeDns);
+            boolean routeModeChanged = tunActive && resolved.rootRouteMode() != rootRouteMode;
+            boolean gatewayChanged = resolved.systemGatewayEnabled() != systemGatewayEnabled;
+            boolean forceVpnRebuild = dnsChanged || routeModeChanged || (tunActive && gatewayChanged);
+            boolean androidHotOnly = !Objects.equals(name, activeProfileName)
+                    || resolved.hotspotKernelNat() != hotspotKernelNat;
+
+            pendingReloadContext = new PendingReloadContext(
+                    id, name, rawJson, resolved.json(), nextDns,
+                    resolved.rootRouteMode(), resolved.systemGatewayEnabled(),
+                    resolved.hotspotKernelNat(), resolved.allowIkev2(),
+                    resolved.localSubnets());
+            ReloadReport report;
+            try {
+                report = currentNetwork.reload(resolved.json(), forceVpnRebuild);
+            } finally {
+                pendingReloadContext = null;
+            }
+            saveActivePrefs(id, name, rawJson, nextSub,
+                    subscriptionInstanceId == null ? "" : subscriptionInstanceId, nextDns);
+            if (report.getMode() == ReloadReport.Mode.NO_CHANGE && androidHotOnly) {
+                activeProfileName = name;
+                activeDns = nextDns;
+                hotspotKernelNat = resolved.hotspotKernelNat();
+                activeConfigJson = resolved.json();
+                activeAllowIkev2 = resolved.allowIkev2();
+                if (rootRoutePlan != null) {
+                    applyRootPlan(currentNetwork);
+                }
+                publish(readState(activeProfileId, activeProfileName, activeIp));
+                startForeground(NOTIFICATION_ID, notification("已连接 · " + activeIp, true));
+                publishReloadResult(true, "hot_reloaded", "热重载成功（未中断连接）：已更新本机配置");
+                return;
+            }
+            publishReloadResult(true, report.getMode().name().toLowerCase(java.util.Locale.ROOT),
+                    report.getMessage());
+        } catch (Throwable error) {
+            pendingReloadContext = null;
+            publishReloadResult(false, "error", "重载失败：" + rootMessage(error));
+        }
+    }
+
+    private boolean needsFullRestartForReload(ResolvedConfig resolved) throws Exception {
+        if (tunActive != resolved.requiresTun()) return true;
+        if (activeSubscription == null && activeConfigJson != null && !activeConfigJson.isBlank()) {
+            JSONObject current = new JSONObject(activeConfigJson);
+            JSONObject target = new JSONObject(resolved.json());
+            boolean identityChanged = !current.optString("network_code")
+                    .equals(target.optString("network_code"))
+                    || !current.optString("device_id").equals(target.optString("device_id"));
+            if (identityChanged && target.optString("ip").trim().isEmpty()) {
+                // 动态 IP 场景下修改网络编号或设备 ID 可能分配到新的虚拟 IP，走完整重连更稳妥
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void saveActivePrefs(String id, String name, String rawJson, String subscription,
+                                 String instanceId, VpnDnsSettings dns) {
+        getSharedPreferences(ACTIVE_PREFS, MODE_PRIVATE).edit()
+                .putString("id", id).putString("name", name).putString("json", rawJson)
+                .putString("subscription", subscription == null ? "" : subscription)
+                .putString("subscription_instance_id", instanceId == null ? "" : instanceId)
+                .putBoolean("vpn_dns_enabled", dns.enabled)
+                .putString("vpn_dns_servers", dns.customServers).apply();
+    }
+
+    private void publishReloadResult(boolean ok, String mode, String message) {
+        Intent intent = new Intent(ACTION_RELOAD_RESULT)
+                .setPackage(getPackageName())
+                .putExtra("ok", ok)
+                .putExtra("mode", mode)
+                .putExtra("message", message == null ? "" : message);
+        sendBroadcast(intent);
     }
 
     /**
@@ -589,54 +899,106 @@ public final class VntVpnService extends VpnService {
      * 否则原地应用。返回 false 表示变更循环应结束（已按意外退出处理）。
      */
     private boolean applyRuntimeChange(VntNetwork expectedNetwork, RuntimeChange change) {
+        boolean isReload = change.isReload();
+        PendingReloadContext reloadCtx = isReload ? pendingReloadContext : null;
+        boolean interfaceReplaced = false;
         try {
             if (expectedNetwork != network) return false;
             // 低于核心 MTU 下限的快照会被 native 拒绝：先本地拦截，避免白白重建接口
             Integer snapshotMtu = change.getMtu();
             if (snapshotMtu != null && snapshotMtu < MIN_MTU) {
-                handleRuntimeLoopExit("快照 MTU " + snapshotMtu + " 低于下限 " + MIN_MTU);
+                String message = "快照 MTU " + snapshotMtu + " 低于下限 " + MIN_MTU;
+                if (isReload) {
+                    expectedNetwork.abortPendingReload(message);
+                    return true;
+                }
+                handleRuntimeLoopExit(message);
                 return false;
             }
-            // 无网卡模式下两个标志都不走接口重建：组网实例由 native 内部重建
+            String effectiveName = reloadCtx != null ? reloadCtx.profileName() : activeProfileName;
+            String effectiveConfigJson = reloadCtx != null ? reloadCtx.resolvedConfigJson() : activeConfigJson;
+            VpnDnsSettings effectiveDns = reloadCtx != null ? reloadCtx.dns() : activeDns;
+            RootRouteMode effectiveRootMode = reloadCtx != null ? reloadCtx.rootRouteMode() : rootRouteMode;
+            boolean effectiveSystemGateway = reloadCtx != null ? reloadCtx.systemGatewayEnabled() : systemGatewayEnabled;
+            boolean effectiveKernelNat = reloadCtx != null ? reloadCtx.hotspotKernelNat() : hotspotKernelNat;
+            List<String> effectiveLocalSubnets = reloadCtx != null ? reloadCtx.rootLocalSubnets() : rootLocalSubnets;
+
+            RootRoutePlan before = rootRoutePlan;
+            boolean previousSystemGateway = systemGatewayEnabled;
+            boolean nextNeedsRootPlan = tunActive && (effectiveRootMode != RootRouteMode.MANUAL || effectiveSystemGateway);
+            RootRoutePlan pending = nextNeedsRootPlan
+                    ? RootRoutePlan.load(expectedNetwork, effectiveRootMode, effectiveSystemGateway,
+                    effectiveLocalSubnets, true, false, effectiveKernelNat)
+                    : null;
+            boolean routePlanChanged = (before == null) != (pending == null)
+                    || (pending != null && (vpnRoutePlan == null
+                    || !pending.vpn().equals(vpnRoutePlan.vpn())
+                    || !pending.overseasDns().equals(vpnRoutePlan.overseasDns())
+                    || !Objects.equals(pending.tunDnsIp(), vpnRoutePlan.tunDnsIp())
+                    || pending.blockIpv6() != vpnRoutePlan.blockIpv6()));
             boolean needsInterface = tunActive
-                    && (change.isVpnRebuild() || change.isInstanceRebuild());
+                    && (change.isVpnRebuild() || change.isInstanceRebuild() || routePlanChanged);
             if (needsInterface) {
                 String cidr = change.getIp() != null ? change.getIp() : establishedCidr;
-                int mtu = change.getMtu() != null ? change.getMtu() : configuredMtu();
-                ParcelFileDescriptor replacement = establishVpnForChange(cidr, mtu,
-                        change.getRoutes());
+                int mtu = change.getMtu() != null ? change.getMtu() : configuredMtu(effectiveConfigJson);
+                ParcelFileDescriptor replacement = establishVpnForChange(
+                        effectiveName, effectiveConfigJson, effectiveDns, effectiveRootMode,
+                        cidr, mtu, change.getRoutes(), pending);
                 if (replacement == null) throw new IllegalStateException("Android 未能重建 VPN 接口");
+                interfaceReplaced = true;
                 int fd = replacement.detachFd();
-                establishedCidr = cidr;
                 ChangeApplyResult result = expectedNetwork.applyRuntimeChange(fd);
                 if (result.isApplied()) {
-                    commitRuntimeChangeApplied(cidr);
-                    if (systemGatewayEnabled) installSystemGateway();
+                    establishedCidr = cidr;
+                    commitReloadContext(reloadCtx);
+                    commitRuntimeChangeApplied(expectedNetwork, cidr, nextNeedsRootPlan,
+                            before != null || previousSystemGateway);
                     return true;
+                }
+                if (isReload && result.isFailed()) {
+                    handleRuntimeLoopExit(result.getError());
+                    return false;
                 }
                 handleRuntimeLoopExit("携带新接口后仍未应用：" + result);
                 return false;
             }
             ChangeApplyResult result = expectedNetwork.applyRuntimeChange();
             if (result.isApplied()) {
+                commitReloadContext(reloadCtx);
+                applyRootPlanTransition(expectedNetwork, nextNeedsRootPlan,
+                        before != null || previousSystemGateway);
                 refreshRuntimeApi();
                 publishRuntimeState();
+                return true;
+            }
+            if (isReload && result.isFailed()) {
+                if (!result.isInstanceAlive()) {
+                    handleRuntimeLoopExit(result.getError());
+                    return false;
+                }
                 return true;
             }
             if (tunActive && (result.isNeedFd() || result.isRebuild())) {
                 // 未按 nextEvent 的标志重建接口：按快照参数补一次，携带 fd 应用
                 String cidr = change.getIp() != null ? change.getIp() : establishedCidr;
-                int mtu = change.getMtu() != null ? change.getMtu() : configuredMtu();
-                ParcelFileDescriptor replacement = establishVpnForChange(cidr, mtu,
-                        change.getRoutes());
+                int mtu = change.getMtu() != null ? change.getMtu() : configuredMtu(effectiveConfigJson);
+                ParcelFileDescriptor replacement = establishVpnForChange(
+                        effectiveName, effectiveConfigJson, effectiveDns, effectiveRootMode,
+                        cidr, mtu, change.getRoutes(), pending);
                 if (replacement == null) throw new IllegalStateException("Android 未能重建 VPN 接口");
+                interfaceReplaced = true;
                 int fd = replacement.detachFd();
-                establishedCidr = cidr;
                 ChangeApplyResult retry = expectedNetwork.applyRuntimeChange(fd);
                 if (retry.isApplied()) {
-                    commitRuntimeChangeApplied(cidr);
-                    if (systemGatewayEnabled) installSystemGateway();
+                    establishedCidr = cidr;
+                    commitReloadContext(reloadCtx);
+                    commitRuntimeChangeApplied(expectedNetwork, cidr, nextNeedsRootPlan,
+                            before != null || previousSystemGateway);
                     return true;
+                }
+                if (isReload && retry.isFailed()) {
+                    handleRuntimeLoopExit(retry.getError());
+                    return false;
                 }
                 handleRuntimeLoopExit("携带新接口后仍未应用：" + retry);
                 return false;
@@ -644,13 +1006,68 @@ public final class VntVpnService extends VpnService {
             handleRuntimeLoopExit("运行期变更未能应用：" + result);
             return false;
         } catch (Throwable error) {
+            if (isReload && !interfaceReplaced) {
+                expectedNetwork.abortPendingReload(rootMessage(error));
+                return true;
+            }
             handleRuntimeLoopExit(rootMessage(error));
             return false;
         }
     }
 
+    private void commitReloadContext(PendingReloadContext reloadCtx) {
+        if (reloadCtx == null) return;
+        activeProfileName = reloadCtx.profileName();
+        activeConfigJson = reloadCtx.resolvedConfigJson();
+        activeDns = reloadCtx.dns();
+        rootRouteMode = reloadCtx.rootRouteMode();
+        systemGatewayEnabled = reloadCtx.systemGatewayEnabled();
+        hotspotKernelNat = reloadCtx.hotspotKernelNat();
+        activeAllowIkev2 = reloadCtx.allowIkev2();
+        rootLocalSubnets = reloadCtx.rootLocalSubnets();
+    }
+
+    private void applyRootPlanTransition(VntNetwork expectedNetwork, boolean nextNeedsRootPlan,
+                                         boolean hadRootState) throws Exception {
+        if (nextNeedsRootPlan) {
+            if (systemGatewayEnabled) {
+                if (ipv6Guard == null) {
+                    ipv6Guard = RootIpv6Guard.start();
+                }
+            } else {
+                stopGatewayWatch();
+                closeAdvancedGateway();
+                SystemWifiGateway.disableQuietly();
+                if (ipv6Guard != null) {
+                    ipv6Guard.close();
+                    ipv6Guard = null;
+                }
+            }
+            applyRootPlan(expectedNetwork);
+            if (systemGatewayEnabled || ipv6Guard != null) {
+                startGatewayWatch();
+            }
+        } else if (hadRootState) {
+            stopGatewayWatch();
+            closeAdvancedGateway();
+            SystemWifiGateway.disableQuietly();
+            try {
+                RootRoutePlan.load(expectedNetwork, RootRouteMode.MANUAL, false,
+                        List.of(), false, true, hotspotKernelNat);
+            } catch (Exception ignored) { }
+            if (ipv6Guard != null) {
+                ipv6Guard.close();
+                ipv6Guard = null;
+            }
+            rootRoutePlan = null;
+            vpnRoutePlan = null;
+        }
+    }
+
     /** 接口/实例重建后刷新对外状态：虚拟 IP、查询接口、通知。 */
-    private void commitRuntimeChangeApplied(String cidr) {
+    private void commitRuntimeChangeApplied(VntNetwork expectedNetwork, String cidr,
+                                            boolean nextNeedsRootPlan, boolean hadRootState)
+            throws Exception {
         if (cidr != null && !cidr.isBlank()) {
             String[] parts = cidr.split("/", 2);
             activeIp = parts[0];
@@ -660,6 +1077,7 @@ public final class VntVpnService extends VpnService {
                 } catch (NumberFormatException ignored) { }
             }
         }
+        applyRootPlanTransition(expectedNetwork, nextNeedsRootPlan, hadRootState);
         refreshRuntimeApi();
         publishRuntimeState();
     }
@@ -717,54 +1135,132 @@ public final class VntVpnService extends VpnService {
         catch (Throwable ignored) { }
     }
 
-    private ParcelFileDescriptor establishVpn(String name, String json, String ip, int prefixLen)
+    private ParcelFileDescriptor establishVpn(String name, JSONObject config, NetworkResult registered,
+                                               RootRoutePlan plan)
             throws Exception {
-        JSONObject config = new JSONObject(json);
+        String ip = registered.getIp();
+        int prefixLen = registered.getPrefixLen();
         Builder builder = new Builder()
                 .setSession(sessionName(name, config))
                 .setMtu(clampMtu(config.optInt("mtu", DEFAULT_MTU)))
                 .addAddress(ip, prefixLen);
         builder.addDisallowedApplication(getPackageName());
         // 出栈网段只交给 Rust 核心公布/NAT，不写入 Android VpnService 路由表
-        List<VpnRouteSet.Route> vpnRoutes = VpnRouteSet.build(ip, prefixLen,
-                arrayStrings(config.optJSONArray("input")), activeSubnetRoutes);
+        List<String> inbound = registered.hasRouteSnapshot() ? registered.getRoutes()
+                : arrayStrings(config.optJSONArray("input"));
+        List<VpnRouteSet.Route> vpnRoutes = plan == null ? rootRouteMode.routes(ip, prefixLen, inbound)
+                : VpnRouteSet.rebuild(ip, prefixLen, plan.vpn());
         rememberTunRoutes(vpnRoutes);
         for (VpnRouteSet.Route route : vpnRoutes) {
             addRoute(builder, route.address(), route.prefix());
         }
-        configureDns(builder);
-        return builder.establish();
+        configureIpv6(builder, ip, plan, systemGatewayEnabled);
+        configureDns(builder, ip, plan, rootRouteMode, activeDns);
+        ParcelFileDescriptor established = builder.establish();
+        if (established != null) vpnRoutePlan = plan;
+        return established;
     }
 
     /** 按运行期快照参数重建 VPN 接口（完整入站路由以快照为准）。 */
-    private ParcelFileDescriptor establishVpnForChange(String cidr, int mtu, List<String> routes)
+    private ParcelFileDescriptor establishVpnForChange(String profileName, String configJson,
+                                                        VpnDnsSettings dns, RootRouteMode routeMode,
+                                                        String cidr, int mtu, List<String> routes,
+                                                        RootRoutePlan plan)
             throws Exception {
         String[] parts = cidr.split("/", 2);
         String ip = parts[0];
         int prefixLen = parts.length == 2 ? Integer.parseInt(parts[1]) : 24;
-        JSONObject config = activeConfigJson == null || activeConfigJson.isBlank()
-                ? new JSONObject() : new JSONObject(activeConfigJson);
+        JSONObject config = configJson == null || configJson.isBlank()
+                ? new JSONObject() : new JSONObject(configJson);
         Builder builder = new Builder()
-                .setSession(sessionName(activeProfileName, config))
+                .setSession(sessionName(profileName, config))
                 .setMtu(clampMtu(mtu))
                 .addAddress(ip, prefixLen);
         builder.addDisallowedApplication(getPackageName());
-        List<VpnRouteSet.Route> vpnRoutes = VpnRouteSet.rebuild(ip, prefixLen, routes);
+        List<VpnRouteSet.Route> vpnRoutes = plan == null ? routeMode.routes(ip, prefixLen, routes)
+                : VpnRouteSet.rebuild(ip, prefixLen, plan.vpn());
         rememberTunRoutes(vpnRoutes);
         for (VpnRouteSet.Route route : vpnRoutes) {
             addRoute(builder, route.address(), route.prefix());
         }
-        configureDns(builder);
-        return builder.establish();
+        configureIpv6(builder, ip, plan, config.optBoolean("system_wifi_gateway", false));
+        configureDns(builder, ip, plan, routeMode, dns);
+        ParcelFileDescriptor established = builder.establish();
+        if (established != null) vpnRoutePlan = plan;
+        return established;
+    }
+
+    /** Non-root Full mode captures IPv6 into TUN so vnt-core rejects external IPv6 immediately without leaking. */
+    private void configureIpv6(Builder builder, String ipv4, RootRoutePlan plan, boolean hotspot) {
+        if (plan == null || !plan.blockIpv6() || hotspot) return;
+        String ipv6 = deriveVirtualIpv6(ipv4);
+        if (ipv6 != null) {
+            builder.addAddress(ipv6, activeVirtualIpv6PrefixLen > 0 ? activeVirtualIpv6PrefixLen : 96);
+            builder.addRoute("::", 0);
+        }
+    }
+
+    private String deriveVirtualIpv6(String ipv4) {
+        if (ipv4 != null && !ipv4.isBlank()) {
+            String[] octets = ipv4.split("\\.", -1);
+            if (octets.length == 4) {
+                try {
+                    int b0 = Integer.parseInt(octets[0]);
+                    int b1 = Integer.parseInt(octets[1]);
+                    int b2 = Integer.parseInt(octets[2]);
+                    int b3 = Integer.parseInt(octets[3]);
+                    if (b0 >= 0 && b0 <= 255 && b1 >= 0 && b1 <= 255
+                            && b2 >= 0 && b2 <= 255 && b3 >= 0 && b3 <= 255) {
+                        return String.format(java.util.Locale.US, "fd76:6e74::%x:%x",
+                                (b0 << 8) | b1, (b2 << 8) | b3);
+                    }
+                } catch (NumberFormatException ignored) { }
+            }
+        }
+        return activeVirtualIpv6;
     }
 
     /** Applied on initial establishment and every route/subscription driven rebuild. */
-    private void configureDns(Builder builder) {
-        activeDns.apply(new VpnDnsSettings.Sink() {
+    private void configureDns(Builder builder, String ip, RootRoutePlan plan,
+                              RootRouteMode routeMode, VpnDnsSettings dns) {
+        if (plan != null && plan.tunDnsIp() != null && !plan.tunDnsIp().isBlank()) {
+            builder.addDnsServer(plan.tunDnsIp());
+            return;
+        }
+        if (routeMode == RootRouteMode.DIRECT || routeMode == RootRouteMode.LAN) return;
+        if (routeMode == RootRouteMode.SMART) {
+            builder.addDnsServer(ip);
+            return;
+        }
+        if (routeMode == RootRouteMode.FULL && plan != null) {
+            for (String resolver : plan.overseasDns()) builder.addDnsServer(resolver);
+            return;
+        }
+        tunnelDns(routeMode, dns).apply(new VpnDnsSettings.Sink() {
             @Override public void addDnsServer(String server) { builder.addDnsServer(server); }
             // Both TCP and UDP follow the same host route through the native TUN.
             @Override public void addRoute(String address, int prefix) { builder.addRoute(address, prefix); }
         });
+    }
+
+    private VpnDnsSettings tunnelDns() {
+        return tunnelDns(rootRouteMode, activeDns);
+    }
+
+    private static VpnDnsSettings tunnelDns(RootRouteMode routeMode, VpnDnsSettings dns) {
+        return routeMode == RootRouteMode.FULL && !dns.enabled
+                ? VpnDnsSettings.DEFAULT : dns;
+    }
+
+    private RootRoutePlan loadRootPlan(VntNetwork current, boolean pending, boolean startDns)
+            throws Exception {
+        return RootRoutePlan.load(current, rootRouteMode, systemGatewayEnabled,
+                rootLocalSubnets, pending, startDns, hotspotKernelNat);
+    }
+
+    private void applyRootPlan(VntNetwork current) throws Exception {
+        rootRoutePlan = loadRootPlan(current, false, true);
+        installSystemGateway();
     }
 
     /** VPN 接口会话名：配置的 tun_name 优先，否则 "VNT · 配置名"。 */
@@ -774,10 +1270,10 @@ public final class VntVpnService extends VpnService {
         return session;
     }
 
-    private int configuredMtu() {
+    private static int configuredMtu(String configJson) {
         try {
-            if (activeConfigJson != null && !activeConfigJson.isBlank()) {
-                return new JSONObject(activeConfigJson).optInt("mtu", DEFAULT_MTU);
+            if (configJson != null && !configJson.isBlank()) {
+                return new JSONObject(configJson).optInt("mtu", DEFAULT_MTU);
             }
         } catch (Exception ignored) { }
         return DEFAULT_MTU;
@@ -884,29 +1380,65 @@ public final class VntVpnService extends VpnService {
      * tun 起来之后才知道接口名。表 201 只复制 VpnRouteSet；没有 0.0.0.0/0 就不加 default。
      * 热点网段从热点接口走，避免把局域网自己吸进隧道。
      */
-    private synchronized void installSystemGateway() {
-        if (!systemGatewayEnabled || !tunActive) return;
+    private synchronized void installSystemGateway() throws Exception {
+        RootRoutePlan plan = rootRoutePlan;
+        boolean advanced = plan != null && (systemGatewayEnabled || plan.needsSystemRules());
+        if ((!systemGatewayEnabled && !advanced) || !tunActive) return;
         try {
             String tun = WifiSubnet.findOwnTun(activeIp);
             if (tun == null) {
+                if (rootRouteMode != RootRouteMode.MANUAL) {
+                    throw new IllegalStateException("系统级接管：未找到虚拟网卡 tun");
+                }
                 Log.w("VNT", "系统级接管：未找到虚拟网卡 tun");
                 return;
             }
+            int tunIndex = interfaceIndex(tun);
             JSONObject config = activeConfigJson == null || activeConfigJson.isBlank()
                     ? new JSONObject() : new JSONObject(activeConfigJson);
             List<WifiSubnet.LocalSubnet> hotspots = new ArrayList<>();
-            for (WifiSubnet.LocalSubnet subnet : WifiSubnet.resolve(
-                    WifiSubnet.readSelections(config), WifiSubnet.enumerate(this), true).matched()) {
-                if (subnet.kind() == WifiSubnet.Kind.HOTSPOT) hotspots.add(subnet);
+            if (systemGatewayEnabled) {
+                for (WifiSubnet.LocalSubnet subnet : WifiSubnet.resolve(
+                        WifiSubnet.readSelections(config), WifiSubnet.enumerate(this), true).matched()) {
+                    if (subnet.kind() == WifiSubnet.Kind.HOTSPOT) hotspots.add(subnet);
+                }
             }
+            if (advanced) {
+                List<Integer> hotspotIndices = new ArrayList<>(hotspots.size());
+                for (WifiSubnet.LocalSubnet subnet : hotspots) {
+                    hotspotIndices.add(interfaceIndex(subnet.name()));
+                }
+                GatewayPlan next = new GatewayPlan(tun, tunIndex, activeIp, List.copyOf(hotspots),
+                        List.copyOf(hotspotIndices), plan);
+                if (next.equals(installedGateway)) {
+                    if (advancedGateway == null || !advancedGateway.isAlive()) {
+                        throw new IllegalStateException("Android 分流规则进程已退出");
+                    }
+                    return;
+                }
+                closeAdvancedGateway();
+                SystemWifiGateway.disableQuietly();
+                gatewayFingerprint = null;
+                String manualDns = rootRouteMode == RootRouteMode.MANUAL
+                        ? SystemWifiGateway.coveredDns(tunnelDns().servers(), gatewayTunCidrs) : null;
+                advancedGateway = RootIpv4Routes.install(tun, activeIp, hotspots, plan, rootRouteMode,
+                        hotspotKernelNat, manualDns);
+                installedGateway = next;
+                return;
+            }
+            closeAdvancedGateway();
             List<String> tunCidrs = gatewayTunCidrs;
             String dns = null;
             try {
-                dns = SystemWifiGateway.coveredDns(activeDns.servers(), tunCidrs);
+                if (rootRouteMode != RootRouteMode.DIRECT && rootRouteMode != RootRouteMode.LAN) {
+                    List<String> servers = plan != null && rootRouteMode == RootRouteMode.FULL
+                            ? plan.overseasDns() : tunnelDns().servers();
+                    dns = SystemWifiGateway.coveredDns(servers, tunCidrs);
+                }
             } catch (RuntimeException error) {
                 Log.w("VNT", "热点 DNS 未改写：" + error.getMessage());
             }
-            String fingerprint = tun + "\n" + tunCidrs + "\n" + hotspots + "\n" + dns;
+            String fingerprint = tun + "#" + tunIndex + "\n" + tunCidrs + "\n" + hotspots + "\n" + dns;
             if (fingerprint.equals(gatewayFingerprint)) return;
             if (dns == null && activeDns.enabled && !hotspots.isEmpty()) {
                 Log.i("VNT", "热点 DNS 未改写：VPN DNS 不在表 201 的路由里，仍由系统共享解析");
@@ -920,8 +1452,25 @@ public final class VntVpnService extends VpnService {
             SystemWifiGateway.apply(tun, hotspots, tunCidrs, dns);
             gatewayFingerprint = fingerprint;
         } catch (Exception error) {
+            if (advanced || rootRouteMode != RootRouteMode.MANUAL) throw error;
             Log.w("VNT", "安装热点策略路由失败: " + error.getMessage());
         }
+    }
+
+    private static int interfaceIndex(String name) throws java.net.SocketException {
+        java.net.NetworkInterface iface = java.net.NetworkInterface.getByName(name);
+        return iface == null ? -1 : iface.getIndex();
+    }
+
+    private record GatewayPlan(String tun, int tunIndex, String ip, List<WifiSubnet.LocalSubnet> hotspots,
+                               List<Integer> hotspotIndices, RootRoutePlan routes) {}
+
+    private synchronized void closeAdvancedGateway() throws Exception {
+        if (advancedGateway == null) return;
+        RootAccess.Session previous = advancedGateway;
+        advancedGateway = null;
+        installedGateway = null;
+        previous.close();
     }
 
     private void startGatewayWatch() {
@@ -937,9 +1486,13 @@ public final class VntVpnService extends VpnService {
         if (gatewayWatch == null || gatewayWatch.isCancelled() || gatewayWatch.isDone()) {
             gatewayWatch = worker.scheduleWithFixedDelay(() -> {
                 try {
+                    if (ipv6Guard != null && !ipv6Guard.isAlive()) {
+                        handleRuntimeLoopExit("IPv6 拦截进程已退出");
+                        return;
+                    }
                     installSystemGateway();
-                } catch (Throwable error) {
-                    Log.w("VNT", "刷新热点接口失败: " + error.getMessage());
+                } catch (Exception error) {
+                    handleRuntimeLoopExit(rootMessage(error));
                 }
             }, 3, 3, TimeUnit.SECONDS);
         }
@@ -973,8 +1526,21 @@ public final class VntVpnService extends VpnService {
         systemGatewayEnabled = false;
         gatewayFingerprint = null;
         gatewayTunCidrs = Collections.emptyList();
+        try {
+            closeAdvancedGateway();
+        } catch (Exception error) {
+            Log.w("VNT", "清除 Android 分流规则失败", error);
+        }
         SystemWifiGateway.disableQuietly();
         stopCurrentInstance();
+        if (ipv6Guard != null) {
+            ipv6Guard.close();
+            ipv6Guard = null;
+        }
+        rootRouteMode = RootRouteMode.MANUAL;
+        rootRoutePlan = null;
+        vpnRoutePlan = null;
+        rootLocalSubnets = List.of();
         try { VntManager.destroy(); } catch (Throwable ignored) { }
         activeProfileId = null;
         activeProfileName = null;
@@ -982,7 +1548,9 @@ public final class VntVpnService extends VpnService {
         activeConfigJson = null;
         activeAllowIkev2 = false;
         activeSubscription = null;
+        activeSubscriptionRemoteJson = null;
         subscriptionInstanceId = null;
+        pendingReloadContext = null;
         runtimeExitReported = false;
     }
 
@@ -997,7 +1565,8 @@ public final class VntVpnService extends VpnService {
         }
         activeIp = null;
         activePrefixLen = 0;
-        activeSubnetRoutes = Collections.emptyList();
+        activeVirtualIpv6 = null;
+        activeVirtualIpv6PrefixLen = 96;
     }
 
     private void publish(VntState next) {

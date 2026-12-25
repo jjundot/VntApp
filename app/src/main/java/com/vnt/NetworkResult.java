@@ -16,17 +16,24 @@ public final class NetworkResult {
 
     private final String ip;
     private final int prefixLen;
+    private final String virtualIpv6;
+    private final int virtualIpv6PrefixLen;
     private final String gateway;
     private final String broadcast;
     private final List<String> routes;
+    private final boolean hasRouteSnapshot;
 
-    private NetworkResult(String ip, int prefixLen, String gateway, String broadcast,
-                          List<String> routes) {
+    private NetworkResult(String ip, int prefixLen, String virtualIpv6, int virtualIpv6PrefixLen,
+                          String gateway, String broadcast,
+                          List<String> routes, boolean hasRouteSnapshot) {
         this.ip = ip;
         this.prefixLen = prefixLen;
+        this.virtualIpv6 = virtualIpv6;
+        this.virtualIpv6PrefixLen = virtualIpv6PrefixLen;
         this.gateway = gateway;
         this.broadcast = broadcast;
         this.routes = Collections.unmodifiableList(new ArrayList<>(routes));
+        this.hasRouteSnapshot = hasRouteSnapshot;
     }
 
     static NetworkResult fromJson(String json) throws VntException {
@@ -54,19 +61,24 @@ public final class NetworkResult {
         return new NetworkResult(
                 obj.getString("ip"),
                 obj.getInt("prefix_len"),
+                obj.isNull("virtual_ipv6") ? null : obj.optString("virtual_ipv6", null),
+                obj.optInt("virtual_ipv6_prefix_len", 96),
                 obj.isNull("gateway") ? null : obj.getString("gateway"),
                 obj.isNull("broadcast") ? null : obj.getString("broadcast"),
-                routes
+                routes, values != null
         );
     }
 
     public String getIp() { return ip; }
     public int getPrefixLen() { return prefixLen; }
+    public String getVirtualIpv6() { return virtualIpv6; }
+    public int getVirtualIpv6PrefixLen() { return virtualIpv6PrefixLen; }
     public String getGateway() { return gateway; }
     public String getBroadcast() { return broadcast; }
 
     /** 规范化后的入站路由（CIDR,下一跳 格式）。 */
     public List<String> getRoutes() { return routes; }
+    public boolean hasRouteSnapshot() { return hasRouteSnapshot; }
 
     public String toCidr() { return ip + "/" + prefixLen; }
 }

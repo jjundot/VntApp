@@ -59,4 +59,14 @@ final class VpnDnsSettings {
     private static IllegalArgumentException invalid(String value) {
         return new IllegalArgumentException("无效 DNS 服务器：" + value + "，请填写可访问的 IPv4 地址（不含端口）");
     }
+
+    @Override public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof VpnDnsSettings that)) return false;
+        return enabled == that.enabled && customServers.equals(that.customServers);
+    }
+
+    @Override public int hashCode() {
+        return java.util.Objects.hash(enabled, customServers);
+    }
 }

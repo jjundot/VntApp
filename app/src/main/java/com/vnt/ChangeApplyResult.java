@@ -20,10 +20,12 @@ public final class ChangeApplyResult {
 
     private final String action;
     private final String error;
+    private final boolean instanceAlive;
 
-    private ChangeApplyResult(String action, String error) {
+    private ChangeApplyResult(String action, String error, boolean instanceAlive) {
         this.action = action;
         this.error = error;
+        this.instanceAlive = instanceAlive;
     }
 
     static ChangeApplyResult fromJson(String json) throws VntException {
@@ -31,7 +33,8 @@ public final class ChangeApplyResult {
             JSONObject obj = new JSONObject(json);
             return new ChangeApplyResult(
                     obj.getString("action"),
-                    obj.has("error") && !obj.isNull("error") ? obj.getString("error") : null);
+                    obj.has("error") && !obj.isNull("error") ? obj.getString("error") : null,
+                    obj.optBoolean("instance_alive", true));
         } catch (Exception error) {
             throw new VntException("无效的运行期变更结果", error);
         }
@@ -49,8 +52,14 @@ public final class ChangeApplyResult {
 
     public boolean isRebuild() { return "rebuild".equals(action); }
 
+    public boolean isFailed() { return "failed".equals(action); }
+
+    /** 本地重载失败时原组网实例是否仍存活。 */
+    public boolean isInstanceAlive() { return instanceAlive; }
+
     @Override
     public String toString() {
-        return "ChangeApplyResult{action='" + action + "', error='" + error + "'}";
+        return "ChangeApplyResult{action='" + action + "', error='" + error
+                + "', instanceAlive=" + instanceAlive + '}';
     }
 }

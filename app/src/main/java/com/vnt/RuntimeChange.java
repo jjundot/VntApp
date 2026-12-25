@@ -21,10 +21,12 @@ public final class RuntimeChange {
     private final List<String> routes;
     private final boolean needsVpnRebuild;
     private final boolean needsInstanceRebuild;
+    private final boolean reload;
 
     private RuntimeChange(String networkCode, String deviceId, String deviceName,
                           String ip, Integer mtu, List<String> routes,
-                          boolean needsVpnRebuild, boolean needsInstanceRebuild) {
+                          boolean needsVpnRebuild, boolean needsInstanceRebuild,
+                          boolean reload) {
         this.networkCode = networkCode;
         this.deviceId = deviceId;
         this.deviceName = deviceName;
@@ -33,6 +35,7 @@ public final class RuntimeChange {
         this.routes = Collections.unmodifiableList(routes);
         this.needsVpnRebuild = needsVpnRebuild;
         this.needsInstanceRebuild = needsInstanceRebuild;
+        this.reload = reload;
     }
 
     static RuntimeChange fromJson(JSONObject value) throws VntException {
@@ -51,7 +54,8 @@ public final class RuntimeChange {
                     config.isNull("mtu") ? null : config.getInt("mtu"),
                     routes,
                     value.optBoolean("needs_vpn_rebuild", false),
-                    value.optBoolean("needs_instance_rebuild", false));
+                    value.optBoolean("needs_instance_rebuild", false),
+                    value.optBoolean("is_reload", false));
         } catch (Exception error) {
             throw new VntException("无效的运行期快照", error);
         }
@@ -90,11 +94,14 @@ public final class RuntimeChange {
      */
     public boolean isInstanceRebuild() { return needsInstanceRebuild; }
 
+    /** 是否由本地配置热重载触发的快照。 */
+    public boolean isReload() { return reload; }
+
     @Override
     public String toString() {
         return "RuntimeChange{networkCode='" + networkCode + "', deviceId='" + deviceId
                 + "', deviceName='" + deviceName + "', ip=" + ip + ", mtu=" + mtu
                 + ", routes=" + routes + ", needsVpnRebuild=" + needsVpnRebuild
-                + ", needsInstanceRebuild=" + needsInstanceRebuild + '}';
+                + ", needsInstanceRebuild=" + needsInstanceRebuild + ", reload=" + reload + '}';
     }
 }

@@ -48,6 +48,17 @@ public class VntConfigStoreTest {
                 .config().optBoolean("allow_client_relay"));
     }
 
+    @Test public void subscriptionRootModeRoundTripsAsLocalSetting() throws Exception {
+        VntConfigStore.Profile profile = VntConfigStore.Profile.createSubscription(
+                "name", "vnt2://join/2/example", null).withRootRouteMode(RootRouteMode.FULL);
+        JSONObject stored = profile.toStorage();
+        org.junit.Assert.assertFalse(stored.has("json"));
+        VntConfigStore.Profile restored = VntConfigStore.Profile.fromStorage(stored);
+        assertEquals("full", restored.config().optString("android_root_route_mode"));
+        org.junit.Assert.assertFalse(restored.withRootRouteMode(RootRouteMode.MANUAL)
+                .toStorage().has("android_root_route_mode"));
+    }
+
     @Test public void allowsOneServerWithoutExplicitIp() throws Exception {
         validate("quic://vpn.example.com:29872", "");
     }
@@ -135,6 +146,48 @@ public class VntConfigStoreTest {
 
     private static void assertInvalid(String servers, String ip, String expectedMessage) {
         assertInvalid(servers, ip, expectedMessage, "team-prod-net");
+    }
+
+    @Test
+    public void subscriptionProfilePersistsSmartRoutingFields() throws Exception {
+        VntConfigStore.Profile sub = VntConfigStore.Profile.createSubscription(
+                        "测试订阅", "vnt2://join/2/eyJ2IjoyfQ", null)
+                .withSmartRouting(RootRouteMode.SMART,
+                        "10.26.0.9",
+                        "223.5.5.5, 119.29.29.29",
+                        "8.8.8.8 1.1.1.1",
+                        "100.64.0.0/10\n192.168.99.0/24",
+                        "example.cn\nfull:api.example.cn",
+                        "openai.com",
+                        "https://example.com/cn.txt");
+        VntConfigStore.Profile restored = VntConfigStore.Profile.fromStorage(sub.toStorage());
+        org.json.JSONObject cfg = restored.config();
+        org.junit.Assert.assertEquals("smart", cfg.getString("android_root_route_mode"));
+        org.junit.Assert.assertEquals("10.26.0.9",
+                VntConfigStore.Profile.extractDefaultGateway(cfg.optJSONArray("input")));
+        org.junit.Assert.assertTrue(
+                VntConfigStore.Profile.extractCustomInputRoutes(cfg.optJSONArray("input")).isEmpty());
+        org.junit.Assert.assertEquals("223.5.5.5", cfg.getJSONArray("domestic_dns").getString(0));
+        org.junit.Assert.assertEquals("119.29.29.29", cfg.getJSONArray("domestic_dns").getString(1));
+        org.junit.Assert.assertEquals("8.8.8.8", cfg.getJSONArray("overseas_dns").getString(0));
+        org.junit.Assert.assertEquals("100.64.0.0/10", cfg.getJSONArray("direct_route").getString(0));
+        org.junit.Assert.assertEquals("example.cn", cfg.getJSONArray("direct_domains").getString(0));
+        org.junit.Assert.assertEquals("openai.com", cfg.getJSONArray("overseas_domains").getString(0));
+        org.junit.Assert.assertEquals("https://example.com/cn.txt", cfg.getString("geoip_url"));
+    }
+
+    @Test
+    public void defaultExitGatewayIsSeparatedFromCustomInputRoutes() throws Exception {
+        VntConfigStore.Profile manual = VntConfigStore.Profile.create(
+                "test", "tcp://1.2.3.4:29872", "net", "", "dev", "phone",
+                "", 1380, false, false, false, false, false, false, false,
+                "", "", "", "", "192.168.2.0/24,10.26.0.3", "",
+                false, false, false, "skip", "", "", false, "", "", null)
+                .withSmartRouting(RootRouteMode.SMART, "10.26.0.9", "", "", "", "", "", "");
+        org.json.JSONArray input = manual.config().getJSONArray("input");
+        org.junit.Assert.assertEquals("10.26.0.9", VntConfigStore.Profile.extractDefaultGateway(input));
+        org.junit.Assert.assertEquals(java.util.List.of("192.168.2.0/24,10.26.0.3"),
+                VntConfigStore.Profile.extractCustomInputRoutes(input));
     }
 
     private static void assertInvalid(String servers, String ip, String expectedMessage, String networkCode) {

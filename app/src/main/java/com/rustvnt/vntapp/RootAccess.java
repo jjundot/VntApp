@@ -1,11 +1,14 @@
 package com.rustvnt.vntapp;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 /** 检测设备是否具备可用的 su（用于系统级 Wi‑Fi 子网接管选项）。 */
@@ -69,6 +72,60 @@ final class RootAccess {
             stdin.write(body);
         }
         return awaitSu(process, 20_000);
+    }
+
+    /** Runs a root command whose cleanup is triggered by closing its stdin. */
+    static Session openSession(String script) throws Exception {
+        Process process = new ProcessBuilder("su", "-c", "sh -s")
+                .redirectErrorStream(true).start();
+        Session session = new Session(process);
+        FutureTask<Void> ready = new FutureTask<>(() -> {
+            BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    process.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder output = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.equals("VNT_ROOT_READY")) return null;
+                output.append(line).append('\n');
+            }
+            throw new IOException("root 规则未安装：" + output.toString().trim());
+        });
+        new Thread(ready, "vnt-root-ready").start();
+        try {
+            OutputStream stdin = process.getOutputStream();
+            stdin.write((script + "\n").getBytes(StandardCharsets.UTF_8));
+            stdin.flush();
+            ready.get(15, TimeUnit.SECONDS);
+            return session;
+        } catch (Exception error) {
+            try {
+                session.close();
+            } catch (Exception cleanupError) {
+                error.addSuppressed(cleanupError);
+            }
+            throw error;
+        }
+    }
+
+    static final class Session implements AutoCloseable {
+        private final Process process;
+
+        private Session(Process process) { this.process = process; }
+
+        boolean isAlive() {
+            try {
+                process.exitValue();
+                return false;
+            } catch (IllegalThreadStateException running) {
+                return true;
+            }
+        }
+
+        @Override public void close() throws Exception {
+            process.getOutputStream().close();
+            if (!waitForExit(process, 5_000)) throw new IOException("root 规则清理超时");
+            if (process.exitValue() != 0) throw new IOException("root 规则进程退出码 " + process.exitValue());
+        }
     }
 
     private static String awaitSu(Process process, long timeoutMs) throws Exception {

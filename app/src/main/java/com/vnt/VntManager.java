@@ -23,8 +23,14 @@ public final class VntManager {
         return handle < 0 ? null : new VntNetwork(handle);
     }
 
+    public static void validateLanPolicies(String rules, String virtualIp) {
+        String error = nativeValidateLanPolicies(rules, virtualIp);
+        if (error != null && !error.isEmpty()) throw new IllegalArgumentException(error);
+    }
+
     private static native boolean nativeInit();
     private static native void nativeDestroy();
     private static native String nativeFetchSubscriptionConfig(String subscription);
     private static native long nativeCreateNetwork(String configJson);
+    private static native String nativeValidateLanPolicies(String rules, String virtualIp);
 }
