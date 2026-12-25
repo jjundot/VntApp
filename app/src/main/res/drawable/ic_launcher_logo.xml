@@ -1,10 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Keep the complete square logo inside Android's circular adaptive-icon mask. -->
-    <item
-        android:bottom="16dp"
-        android:drawable="@drawable/vnt_icon"
-        android:left="16dp"
-        android:right="16dp"
-        android:top="16dp" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle mid bridge -->
+    <path
+        android:pathData="M45.95,54 L62.05,54"
+        android:strokeColor="#A64D6D8E"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round" />
+    <!-- Main V mesh hairlines -->
+    <path
+        android:pathData="M37.9,39.625 L54,68.375 L70.1,39.625"
+        android:strokeColor="#EB4D6D8E"
+        android:strokeWidth="2.65"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Top-left node (#E5E9F0) -->
+    <path
+        android:fillColor="#E5E9F0"
+        android:pathData="M37.9,39.625 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <!-- Top-right node (#E5E9F0) -->
+    <path
+        android:fillColor="#E5E9F0"
+        android:pathData="M70.1,39.625 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <!-- Mid-left node (#81A1C1) -->
+    <path
+        android:fillColor="#81A1C1"
+        android:pathData="M45.95,54 m-4.3,0 a4.3,4.3 0 1,0 8.6,0 a4.3,4.3 0 1,0 -8.6,0" />
+    <!-- Mid-right node (#81A1C1) -->
+    <path
+        android:fillColor="#81A1C1"
+        android:pathData="M62.05,54 m-4.3,0 a4.3,4.3 0 1,0 8.6,0 a4.3,4.3 0 1,0 -8.6,0" />
+    <!-- Bottom apex node (#8FBCBB) -->
+    <path
+        android:fillColor="#8FBCBB"
+        android:pathData="M54,68.375 m-5.4,0 a5.4,5.4 0 1,0 10.8,0 a5.4,5.4 0 1,0 -10.8,0" />
+</vector>

@@ -72,10 +72,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity {
-    private static final int INDIGO = Color.rgb(79, 70, 229);
-    private static final int GREEN = Color.rgb(22, 163, 74);
-    private static final int RED = Color.rgb(220, 38, 38);
-    private static final int AMBER = Color.rgb(217, 119, 6);
     private static final String APP_RELEASES = "https://github.com/jjundot/VntApp/releases";
     private static final String UPDATE_METADATA_URL = APP_RELEASES + "/latest/download/android-update.json";
 
@@ -240,43 +236,47 @@ public final class MainActivity extends AppCompatActivity {
 
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(10), 0, dp(12), 0);
+        header.setPadding(dp(8), 0, dp(10), 0);
         header.setBackgroundColor(bgHeader());
-        main.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        main.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
 
         Button menu = iconButton("☰");
         menu.setContentDescription("打开导航");
         menu.setOnClickListener(v -> drawer.openDrawer(GravityCompat.START));
-        header.addView(menu, size(44, 44));
+        header.addView(menu, size(38, 38));
 
         LinearLayout heading = column();
-        heading.setPadding(dp(5), 0, 0, 0);
-        title = text("网络总览", 18, true, textStrong());
+        heading.setPadding(dp(4), 0, 0, 0);
+        title = text("网络总览", 15, true, textStrong());
         heading.addView(title);
-        heading.addView(text("VNT 虚拟局域网管理", 11, false, textMuted()));
         header.addView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         status = chip("未运行", textMuted(), bgChip());
         header.addView(status);
         Button theme = iconButton(dark ? "☀" : "☾");
+        theme.setTextSize(16);
         theme.setOnClickListener(v -> {
             dark = !dark;
             getPreferences(MODE_PRIVATE).edit().putBoolean("dark", dark).apply();
             AppCompatDelegate.setDefaultNightMode(dark ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
             recreate();
         });
-        header.addView(theme, size(40, 40));
+        header.addView(theme, size(36, 36));
+
+        View headerDivider = new View(this);
+        headerDivider.setBackgroundColor(border());
+        main.addView(headerDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         pageHost = column();
-        pageHost.setPadding(dp(16), dp(18), dp(16), dp(28));
+        pageHost.setPadding(dp(12), dp(10), dp(12), dp(20));
         scroll.addView(pageHost);
         main.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         LinearLayout navigation = column();
-        navigation.setBackgroundColor(bgHeader());
-        DrawerLayout.LayoutParams navParams = new DrawerLayout.LayoutParams(dp(288), ViewGroup.LayoutParams.MATCH_PARENT);
+        navigation.setBackgroundColor(bgList());
+        DrawerLayout.LayoutParams navParams = new DrawerLayout.LayoutParams(dp(248), ViewGroup.LayoutParams.MATCH_PARENT);
         navParams.gravity = GravityCompat.START;
         drawer.addView(navigation, navParams);
         buildNavigation(navigation);
@@ -303,82 +303,78 @@ public final class MainActivity extends AppCompatActivity {
     private void buildNavigation(LinearLayout navigation) {
         LinearLayout brand = row();
         brand.setGravity(Gravity.CENTER_VERTICAL);
-        brand.setPadding(dp(20), 0, dp(20), 0);
+        brand.setBackgroundColor(bgHeader());
+        brand.setPadding(dp(14), 0, dp(14), 0);
         ImageView logo = new ImageView(this);
         logo.setImageResource(com.rustvnt.vntapp.R.drawable.vnt_icon);
         logo.setContentDescription("VNT");
-        brand.addView(logo, size(32, 32));
-        LinearLayout brandText = column();
-        brandText.setPadding(dp(12), 0, 0, 0);
-        brandText.addView(text("VNT", 15, true, textStrong()));
-        TextView brandSub = text("CONTROL CENTER", 9, true, textMuted());
-        brandSub.setLetterSpacing(0.18f);
-        brandText.addView(brandSub);
-        navigation.addView(brand, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        brand.addView(logo, size(24, 24));
+        TextView brandTitle = text("VNT // CONSOLE", 12, true, frost());
+        brandTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        brandTitle.setPadding(dp(10), 0, 0, 0);
+        brand.addView(brandTitle);
+        navigation.addView(brand, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
         View brandDivider = new View(this);
         brandDivider.setBackgroundColor(border());
         navigation.addView(brandDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         LinearLayout statusCard = row();
         statusCard.setGravity(Gravity.CENTER_VERTICAL);
-        statusCard.setPadding(dp(12), 0, dp(12), 0);
-        statusCard.setBackground(round(bgChip(), 12, border(), 1));
+        statusCard.setPadding(dp(10), 0, dp(10), 0);
+        statusCard.setBackground(round(bgCard(), 5, border(), 1));
         sidebarDot = new View(this);
-        LinearLayout.LayoutParams dotParams = size(10, 10);
-        dotParams.rightMargin = dp(10);
+        LinearLayout.LayoutParams dotParams = size(8, 8);
+        dotParams.rightMargin = dp(8);
         statusCard.addView(sidebarDot, dotParams);
         LinearLayout statusTexts = column();
-        TextView statusLabel = text("虚拟网络", 9, true, textMuted());
-        statusLabel.setLetterSpacing(0.1f);
-        statusTexts.addView(statusLabel);
-        sidebarStatus = text("未运行", 12, false, textBody());
-        statusTexts.addView(sidebarStatus, top(3));
+        statusTexts.addView(text("虚拟网络", 10, false, textMuted()));
+        sidebarStatus = text("未运行", 12, true, textStrong());
+        statusTexts.addView(sidebarStatus, top(1));
         statusCard.addView(statusTexts);
-        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
-        statusParams.leftMargin = dp(12);
-        statusParams.rightMargin = dp(12);
-        statusParams.topMargin = dp(16);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+        statusParams.leftMargin = dp(10);
+        statusParams.rightMargin = dp(10);
+        statusParams.topMargin = dp(10);
         navigation.addView(statusCard, statusParams);
 
-        navigation.addView(nav("▦", "网络总览", Page.DASHBOARD), navItemParams(dp(16)));
-        navigation.addView(nav("♙", "在线设备", Page.PEERS), navItemParams(dp(4)));
-        navigation.addView(nav("⇄", "路由表", Page.ROUTES), navItemParams(dp(4)));
-        navigation.addView(nav("⚙", "组网配置", Page.CONFIG), navItemParams(dp(4)));
-        navigation.addView(nav("ⓘ", "关于", Page.ABOUT), navItemParams(dp(4)));
+        navigation.addView(nav("▦", "网络总览", Page.DASHBOARD), navItemParams(dp(10)));
+        navigation.addView(nav("♙", "在线设备", Page.PEERS), navItemParams(dp(3)));
+        navigation.addView(nav("⇄", "路由表", Page.ROUTES), navItemParams(dp(3)));
+        navigation.addView(nav("⚙", "组网配置", Page.CONFIG), navItemParams(dp(3)));
+        navigation.addView(nav("ⓘ", "关于", Page.ABOUT), navItemParams(dp(3)));
 
         Space space = new Space(this);
         navigation.addView(space, new LinearLayout.LayoutParams(1, 0, 1));
         View footerDivider = new View(this);
         footerDivider.setBackgroundColor(border());
-        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        dividerParams.leftMargin = dp(12);
-        dividerParams.rightMargin = dp(12);
-        navigation.addView(footerDivider, dividerParams);
+        navigation.addView(footerDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         LinearLayout footer = row();
         footer.setGravity(Gravity.CENTER_VERTICAL);
-        footer.setPadding(dp(18), dp(14), dp(18), dp(14));
+        footer.setPadding(dp(14), dp(10), dp(14), dp(10));
         View coreDot = new View(this);
-        coreDot.setBackground(round(GREEN, 3, 0, 0));
+        coreDot.setBackground(round(sage(), 3, 0, 0));
         LinearLayout.LayoutParams coreDotParams = size(6, 6);
-        coreDotParams.rightMargin = dp(8);
+        coreDotParams.rightMargin = dp(7);
         footer.addView(coreDot, coreDotParams);
-        footer.addView(text("Rust 核心已就绪", 11, false, textMuted()), weighted());
-        footer.addView(text(coreVersion(), 10, false, textMuted()));
+        footer.addView(text("Rust 核心就绪", 11, false, textMuted()), weighted());
+        TextView verView = text(coreVersion(), 10, false, textMuted());
+        verView.setTypeface(Typeface.MONOSPACE);
+        footer.addView(verView);
         navigation.addView(footer);
     }
 
     private LinearLayout.LayoutParams navItemParams(int topMargin) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        params.leftMargin = dp(12);
-        params.rightMargin = dp(12);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        params.leftMargin = dp(10);
+        params.rightMargin = dp(10);
         params.topMargin = topMargin;
         return params;
     }
 
     private View nav(String icon, String label, Page target) {
-        TextView item = text(icon + "    " + label, 14, false, textBody());
+        TextView item = text(icon + "   " + label, 13, false, textBody());
         item.setGravity(Gravity.CENTER_VERTICAL);
-        item.setPadding(dp(12), 0, dp(8), 0);
+        item.setPadding(dp(10), 0, dp(8), 0);
         item.setOnClickListener(v -> {
             page = target;
             drawer.closeDrawer(GravityCompat.START);
@@ -400,17 +396,17 @@ public final class MainActivity extends AppCompatActivity {
             });
         }
         if (sidebarDot != null) {
-            int color = current.status == VntState.Status.RUNNING ? GREEN :
-                    current.status == VntState.Status.STARTING || current.status == VntState.Status.STOPPING ? AMBER :
-                            dark ? Color.rgb(71, 85, 105) : Color.rgb(203, 213, 225);
-            sidebarDot.setBackground(round(color, 5, 0, 0));
+            int color = current.status == VntState.Status.RUNNING ? sage() :
+                    current.status == VntState.Status.STARTING || current.status == VntState.Status.STOPPING ? ochre() :
+                            current.status == VntState.Status.ERROR ? rose() : dotOff();
+            sidebarDot.setBackground(round(color, 4, 0, 0));
         }
         for (int i = 0; i < navViews.size(); i++) {
             boolean active = navPages.get(i) == page;
             TextView item = navViews.get(i);
-            item.setTextColor(active ? INDIGO : textBody());
+            item.setTextColor(active ? textStrong() : textBody());
             item.setTypeface(Typeface.create("sans", active ? Typeface.BOLD : Typeface.NORMAL));
-            item.setBackground(round(active ? colorWithAlpha(INDIGO, 25) : Color.TRANSPARENT, 10, 0, 0));
+            item.setBackground(active ? round(bgCard(), 5, border(), 1) : round(Color.TRANSPARENT, 5, 0, 0));
         }
     }
 
@@ -427,9 +423,9 @@ public final class MainActivity extends AppCompatActivity {
             default -> "● 未运行";
         };
         status.setText(statusText);
-        status.setTextColor(current.status == VntState.Status.RUNNING ? GREEN :
-                current.status == VntState.Status.ERROR ? RED :
-                        current.status == VntState.Status.STARTING || current.status == VntState.Status.STOPPING ? AMBER : textMuted());
+        status.setTextColor(current.status == VntState.Status.RUNNING ? sage() :
+                current.status == VntState.Status.ERROR ? rose() :
+                        current.status == VntState.Status.STARTING || current.status == VntState.Status.STOPPING ? ochre() : textMuted());
         updateSidebar(current);
         if (!rebuildPage) return;
         pageHost.removeAllViews();
@@ -455,15 +451,13 @@ public final class MainActivity extends AppCompatActivity {
         pageHost.addView(stats);
 
         LinearLayout startCard = card();
-        startCard.addView(text("启动组网", 16, true, textStrong()));
+        startCard.addView(text("启动组网", 13, true, textStrong()));
         if (profiles.isEmpty()) {
-            startCard.addView(text("还没有任何配置，先创建一个组网配置吧。", 13, false, textMuted()), top(10));
+            startCard.addView(text("还没有任何配置，先创建一个组网配置吧。", 12, false, textMuted()), top(6));
             Button create = primary("去新建配置");
             create.setOnClickListener(v -> { page = Page.CONFIG; render(); });
-            startCard.addView(create, top(14));
+            startCard.addView(create, top(10));
         } else if (current.status == VntState.Status.STOPPED || current.status == VntState.Status.ERROR) {
-            startCard.addView(text("选择一个配置并建立虚拟网络。", 13, false, textMuted()), top(10));
-            startCard.addView(text("选择配置", 12, true, textBody()), top(14));
             LinearLayout startRow = row();
             startRow.setGravity(Gravity.CENTER_VERTICAL);
             Spinner profileSelect = new Spinner(this);
@@ -479,16 +473,22 @@ public final class MainActivity extends AppCompatActivity {
             });
             LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            startParams.leftMargin = dp(12);
+            startParams.leftMargin = dp(8);
             startRow.addView(start, startParams);
-            startCard.addView(startRow, top(6));
+            startCard.addView(startRow, top(8));
         } else if (current.status == VntState.Status.RUNNING || current.status == VntState.Status.STARTING) {
-            startCard.addView(text(current.message, 13, false, textMuted()), top(10));
-            Button stop = danger(current.status == VntState.Status.STARTING ? "取消连接" : "停止组网");
+            LinearLayout activeRow = row();
+            activeRow.setGravity(Gravity.CENTER_VERTICAL);
+            activeRow.addView(text(current.message, 12, false, textMuted()), weighted());
+            Button stop = danger(current.status == VntState.Status.STARTING ? "取消" : "停止");
             stop.setOnClickListener(v -> confirmStop());
-            startCard.addView(stop, top(14));
+            LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            stopParams.leftMargin = dp(8);
+            activeRow.addView(stop, stopParams);
+            startCard.addView(activeRow, top(6));
         }
-        pageHost.addView(startCard, top(16));
+        pageHost.addView(startCard, top(10));
 
         sectionTitle("实例概览");
         if (current.status == VntState.Status.STOPPED) empty("暂无运行中的组网，请在上方选择配置启动");
@@ -577,100 +577,98 @@ public final class MainActivity extends AppCompatActivity {
             ips.addView(text("无", 12, false, textMuted()));
         } else {
             for (String publicIp : publicIps) {
-                TextView ipChip = text(publicIp, 11, false, GREEN);
+                TextView ipChip = text(publicIp, 11, false, textStrong());
                 ipChip.setTypeface(Typeface.MONOSPACE);
                 ipChip.setTextIsSelectable(true);
-                ipChip.setPadding(dp(8), dp(4), dp(8), dp(4));
-                ipChip.setBackground(round(colorWithAlpha(GREEN, 22), 6, border(), 1));
+                ipChip.setPadding(dp(7), dp(3), dp(7), dp(3));
+                ipChip.setBackground(round(bgChip(), 4, border(), 1));
                 ips.addView(ipChip, end(6));
             }
         }
-        card.addView(ips, top(8));
-        pageHost.addView(card, top(16));
+        card.addView(ips, top(6));
+        pageHost.addView(card, top(10));
     }
 
     private void detailRow(LinearLayout card, String label, String value) {
-        TextView labelView = text(label, 13, false, textMuted());
+        TextView labelView = text(label, 12, false, textMuted());
         labelView.setTextIsSelectable(true);
-        TextView valueView = text(value, 13, false, textStrong());
+        TextView valueView = text(value, 12, false, textStrong());
         valueView.setTypeface(Typeface.MONOSPACE);
         valueView.setTextIsSelectable(true);
-        // 标签固定占 1/3，值在右侧 2/3 区域内右对齐、过长自动换行
         LinearLayout row = row();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(9), 0, dp(9));
+        row.setPadding(0, dp(6), 0, dp(6));
         row.addView(labelView, weighted());
         valueView.setGravity(Gravity.END);
         LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2);
         row.addView(valueView, valueParams);
-        card.addView(row, top(4));
+        card.addView(row);
         View divider = new View(this);
-        divider.setBackgroundColor(border());
+        divider.setBackgroundColor(borderSoft());
         card.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
     }
 
     private View featureChip(String label, boolean enabled) {
         LinearLayout item = row();
         item.setGravity(Gravity.CENTER_VERTICAL);
-        item.setPadding(dp(10), dp(8), dp(10), dp(8));
-        item.setBackground(round(bgChip(), 8, 0, 0));
+        item.setPadding(dp(8), dp(6), dp(8), dp(6));
+        item.setBackground(round(bgChip(), 4, borderSoft(), 1));
         View dot = new View(this);
-        dot.setBackground(round(enabled ? GREEN : dark ? Color.rgb(71, 85, 105) : Color.rgb(203, 213, 225), 4, 0, 0));
-        LinearLayout.LayoutParams dotParams = size(8, 8);
-        dotParams.rightMargin = dp(8);
+        dot.setBackground(round(enabled ? sage() : dotOff(), 3, 0, 0));
+        LinearLayout.LayoutParams dotParams = size(6, 6);
+        dotParams.rightMargin = dp(6);
         item.addView(dot, dotParams);
-        item.addView(text(label, 12, false, textBody()));
+        item.addView(text(label, 11.5f, false, textBody()));
         return item;
     }
 
     private void serverList(VntState current) {
         LinearLayout card = card();
-        card.addView(text("服务器连接列表", 16, true, textStrong()));
-        if (current.servers.isEmpty()) card.addView(text("暂无数据", 12, false, textMuted()), top(12));
+        card.addView(text("服务器连接列表", 13, true, textStrong()));
+        if (current.servers.isEmpty()) card.addView(text("暂无数据", 12, false, textMuted()), top(8));
         for (VntApi.ServerInfo server : current.servers) {
             LinearLayout rowLayout = row();
             rowLayout.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout info = column();
-            TextView address = text(server.address(), 13, true, textStrong());
+            TextView address = text(server.address(), 12, true, textStrong());
             address.setTypeface(Typeface.MONOSPACE);
             address.setTextIsSelectable(true);
             info.addView(address);
             String sub = "延迟 " + (server.rtt() == null ? "-" : server.rtt() + " ms")
-                    + "    版本 " + (server.version() == null ? "-" : server.version());
-            info.addView(text(sub, 11, false, textMuted()), top(4));
+                    + " · 版本 " + (server.version() == null ? "-" : server.version());
+            info.addView(text(sub, 11, false, textMuted()), top(2));
             rowLayout.addView(info, weighted());
-            rowLayout.addView(chip(server.connected() ? "已连接" : "未连接",
-                    server.connected() ? GREEN : RED,
-                    colorWithAlpha(server.connected() ? GREEN : RED, 25)));
-            card.addView(rowLayout, top(12));
+            int sColor = server.connected() ? sage() : rose();
+            rowLayout.addView(chip(server.connected() ? "已连接" : "未连接", sColor, colorWithAlpha(sColor, 26)));
+            card.addView(rowLayout, top(8));
         }
-        pageHost.addView(card, top(16));
+        pageHost.addView(card, top(10));
     }
 
     private void instanceCard(VntState current) {
         LinearLayout card = card();
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(text(current.profileName == null ? "VNT" : current.profileName, 16, true, textStrong()), weighted());
+        head.addView(text(current.profileName == null ? "VNT" : current.profileName, 14, true, textStrong()), weighted());
         VntConfigStore.Profile activeProfile = current.status == VntState.Status.RUNNING && current.profileId != null
                 ? store.find(current.profileId) : null;
         ReloadPlan reloadPlan = activeProfile == null ? null : VntVpnService.inspectReload(activeProfile);
         if (reloadPlan != null && reloadPlan.hasChanges()) {
-            int badgeColor = reloadPlan.isReconnect() ? AMBER : INDIGO;
-            head.addView(chip(reloadBadgeText(reloadPlan), badgeColor, colorWithAlpha(badgeColor, 28)), end(6));
+            int badgeColor = reloadPlan.isReconnect() ? ochre() : frost();
+            head.addView(chip(reloadBadgeText(reloadPlan), badgeColor, colorWithAlpha(badgeColor, 26)), end(6));
         }
-        int color = current.status == VntState.Status.RUNNING ? GREEN : current.status == VntState.Status.ERROR ? RED : AMBER;
-        head.addView(chip(statusLabel(current.status), color, colorWithAlpha(color, 28)));
+        int color = current.status == VntState.Status.RUNNING ? sage() : current.status == VntState.Status.ERROR ? rose() : ochre();
+        head.addView(chip(statusLabel(current.status), color, colorWithAlpha(color, 26)));
         card.addView(head);
-        card.addView(labelValue("虚拟 IP", current.ip == null ? "-" : current.ip, INDIGO), top(12));
+        card.addView(labelValue("虚拟 IP", current.ip == null ? "-" : current.ip, frost()), top(8));
         int online = 0, direct = 0;
         for (VntApi.ClientInfo client : current.clients) {
             if (client.online()) online++;
             if (client.online() && client.direct()) direct++;
         }
-        card.addView(text("在线  " + online + "       直连  " + direct + "       离线  " + (current.clients.size() - online), 12, false, textMuted()), top(12));
+        card.addView(text("在线 " + online + "  ·  直连 " + direct + "  ·  离线 " + (current.clients.size() - online), 11.5f, false, textMuted()), top(6));
         if (current.message != null && !current.message.isBlank()) {
-            card.addView(text(current.message, 12, false, textMuted()), top(10));
+            card.addView(text(current.message, 11.5f, false, textMuted()), top(6));
         }
         if (activeProfile != null) {
             LinearLayout actions = row();
@@ -678,13 +676,13 @@ public final class MainActivity extends AppCompatActivity {
                     ? primary(reloadButtonText(reloadPlan))
                     : ghost("重载");
             reload.setOnClickListener(v -> requestReload(activeProfile, reloadPlan, true));
-            actions.addView(reload, end(8));
+            actions.addView(reload, end(6));
             Button edit = ghost("编辑配置");
             edit.setOnClickListener(v -> editProfile(activeProfile));
             actions.addView(edit);
-            card.addView(actions, top(12));
+            card.addView(actions, top(10));
         }
-        pageHost.addView(card);
+        pageHost.addView(card, top(6));
     }
 
     private void routeModeQuickCard(VntState current) {
@@ -694,31 +692,31 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout card = card();
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(text("路由与分流模式", 16, true, textStrong()), weighted());
-        head.addView(chip(routeModeLabel(activeMode), INDIGO, colorWithAlpha(INDIGO, 25)));
+        head.addView(text("路由与分流模式", 13, true, textStrong()), weighted());
+        head.addView(chip(routeModeLabel(activeMode), frost(), frostBg()));
         card.addView(head);
-        card.addView(text(routeModeDescription(activeMode), 12, false, textMuted()), top(8));
+        card.addView(text(routeModeDescription(activeMode), 11.5f, false, textMuted()), top(5));
 
         LinearLayout row1 = row();
         row1.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.MANUAL, "按入栈"), weighted());
         row1.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.DIRECT, "默认直连"), weightedWithStart());
         row1.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.LAN, "仅内网"), weightedWithStart());
-        card.addView(row1, top(12));
+        card.addView(row1, top(8));
 
         LinearLayout row2 = row();
         row2.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.FULL, "全局"), weighted());
         row2.addView(routeModeButton(activeProfile, activeMode, RootRouteMode.SMART, "智能分流"), weightedWithStart());
-        card.addView(row2, top(8));
+        card.addView(row2, top(6));
 
-        pageHost.addView(card, top(16));
+        pageHost.addView(card, top(10));
     }
 
     private Button routeModeButton(VntConfigStore.Profile profile, RootRouteMode activeMode,
                                    RootRouteMode targetMode, String label) {
         boolean selected = activeMode == targetMode;
         Button button = selected ? primary(label) : ghost(label);
-        button.setTextSize(13);
-        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setTextSize(12);
+        button.setPadding(dp(6), dp(6), dp(6), dp(6));
         button.setEnabled(!selected);
         if (!selected) {
             button.setOnClickListener(v -> switchRouteModeHot(profile, targetMode));
@@ -769,15 +767,15 @@ public final class MainActivity extends AppCompatActivity {
         if (PeerWarnings.hasUnreachableIkev2(current.allowIkev2, current.clients)) {
             LinearLayout warning = row();
             warning.setGravity(Gravity.TOP);
-            warning.setPadding(dp(14), dp(12), dp(14), dp(12));
-            warning.setBackground(round(colorWithAlpha(AMBER, dark ? 34 : 22), 10, AMBER, 1));
-            warning.addView(text("⚠", 18, true, AMBER));
+            warning.setPadding(dp(10), dp(9), dp(10), dp(9));
+            warning.setBackground(round(ochreBg(), 5, ochreBorder(), 1));
+            warning.addView(text("⚠", 14, true, ochre()));
             TextView warningText = text("检测到在线的 IKEv2 客户端，但当前实例未开启“允许 IKEv2 客户端（allow_ikev2）”，因此无法访问这些设备。请开启该选项并重启实例。",
-                    12, false, dark ? Color.rgb(253, 230, 138) : Color.rgb(146, 64, 14));
+                    11.5f, false, ochre());
             LinearLayout.LayoutParams warningTextParams = weighted();
-            warningTextParams.leftMargin = dp(10);
+            warningTextParams.leftMargin = dp(8);
             warning.addView(warningText, warningTextParams);
-            pageHost.addView(warning, top(12));
+            pageHost.addView(warning, top(8));
         }
         if (current.clients.isEmpty()) { empty("当前网络中暂无其他设备"); return; }
         for (VntApi.ClientInfo client : current.clients) {
@@ -788,35 +786,35 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout nameRow = row();
             nameRow.setGravity(Gravity.CENTER_VERTICAL);
             nameRow.addView(text(client.name().isEmpty() ? "未命名设备" : client.name(),
-                    15, true, textStrong()));
+                    13.5f, true, textStrong()));
             TextView type = chip(client.clientType(), textMuted(), bgChip());
             LinearLayout.LayoutParams typeParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            typeParams.leftMargin = dp(7);
+            typeParams.leftMargin = dp(6);
             nameRow.addView(type, typeParams);
             identity.addView(nameRow);
-            TextView address = text(client.ip(), 12, true, INDIGO);
+            TextView address = text(client.ip(), 12, true, frost());
             address.setTypeface(Typeface.MONOSPACE);
             address.setTextIsSelectable(true);
-            identity.addView(address, top(4));
+            identity.addView(address, top(2));
             head.addView(identity, weighted());
-            head.addView(chip(client.online() ? "在线" : "离线", client.online() ? GREEN : textMuted(),
-                    client.online() ? colorWithAlpha(GREEN, 25) : bgChip()));
+            head.addView(chip(client.online() ? "在线" : "离线", client.online() ? sage() : textMuted(),
+                    client.online() ? sageBg() : bgChip()));
             card.addView(head);
-            card.addView(labelValue("版本", client.version().isEmpty() ? "-" : client.version(), textBody()), top(10));
-            int encryptionColor = client.keyEqual() == 1 ? GREEN
-                    : client.keyEqual() == 2 ? AMBER
-                    : client.keyEqual() == 0 ? textMuted() : RED;
-            card.addView(labelValue("加密状态", encryptionLabel(client.keyEqual()), encryptionColor), top(8));
-            card.addView(connectionModeView(client), top(8));
+            card.addView(labelValue("版本", client.version().isEmpty() ? "-" : client.version(), textBody()), top(6));
+            int encryptionColor = client.keyEqual() == 1 ? sage()
+                    : client.keyEqual() == 2 ? ochre()
+                    : client.keyEqual() == 0 ? textMuted() : rose();
+            card.addView(labelValue("加密状态", encryptionLabel(client.keyEqual()), encryptionColor), top(4));
+            card.addView(connectionModeView(client), top(4));
             if (client.online()) {
-                TextView details = text("查看详情 ›", 13, true, INDIGO);
+                TextView details = text("查看详情 ›", 12, true, frost());
                 details.setGravity(Gravity.END);
-                card.addView(details, top(10));
+                card.addView(details, top(6));
                 card.setOnClickListener(v -> showPeerDetails(client));
                 card.setFocusable(true);
             }
-            pageHost.addView(card, top(12));
+            pageHost.addView(card, top(8));
         }
     }
 
@@ -876,24 +874,26 @@ public final class MainActivity extends AppCompatActivity {
         if (current.routes.isEmpty()) { empty("暂未发现可用路由"); return; }
         for (VntApi.RouteInfo group : current.routes) {
             LinearLayout card = card();
-            card.addView(text(group.ip(), 15, true, INDIGO));
-            if (group.routes().isEmpty()) card.addView(text("暂无路由", 12, false, textMuted()), top(8));
+            TextView ipView = text(group.ip(), 13, true, frost());
+            ipView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            card.addView(ipView);
+            if (group.routes().isEmpty()) card.addView(text("暂无路由", 12, false, textMuted()), top(6));
             for (VntApi.RouteDetail route : group.routes()) {
-                card.addView(text(route.protocol() + "  " + route.key(), 12, true, textBody()), top(10));
-                card.addView(text("Metric " + route.metric() + "    " + route.rtt() + " ms", 11, false, textMuted()), top(3));
+                card.addView(text(route.protocol() + "  " + route.key(), 12, false, textBody()), top(6));
+                card.addView(text("Metric " + route.metric() + "  ·  " + route.rtt() + " ms", 11, false, textMuted()), top(2));
             }
-            pageHost.addView(card, top(12));
+            pageHost.addView(card, top(8));
         }
     }
 
     private void configs(VntState current) {
         LinearLayout action = row();
         action.setGravity(Gravity.CENTER_VERTICAL);
-        action.addView(text("配置文件", 16, true, textStrong()), weighted());
+        action.addView(text("配置文件", 14, true, textStrong()), weighted());
         ImageButton scan = imageButton(com.rustvnt.vntapp.R.drawable.ic_qr_code_scanner, "扫码加入网络");
         scan.setOnClickListener(v -> scanNetworkQr());
-        action.addView(scan, end(8));
-        Button add = primary("＋ 新建配置");
+        action.addView(scan, end(6));
+        Button add = primary("＋ 新建");
         add.setOnClickListener(v -> editProfile(null));
         action.addView(add);
         pageHost.addView(action);
@@ -905,22 +905,22 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout card = card();
             LinearLayout head = row();
             head.setGravity(Gravity.CENTER_VERTICAL);
-            head.addView(text(profile.name, 16, true, textStrong()), weighted());
+            head.addView(text(profile.name, 14, true, textStrong()), weighted());
             boolean activeProfile = sessionActive && profile.id.equals(current.profileId);
             ReloadPlan reloadPlan = activeProfile && current.status == VntState.Status.RUNNING
                     ? VntVpnService.inspectReload(profile) : null;
             if (profile.isSubscription()) {
-                head.addView(chip("订阅链接", INDIGO, colorWithAlpha(INDIGO, 25)), end(8));
+                head.addView(chip("订阅", frost(), frostBg()), end(6));
             }
             if (reloadPlan != null && reloadPlan.hasChanges()) {
-                int badgeColor = reloadPlan.isReconnect() ? AMBER : INDIGO;
+                int badgeColor = reloadPlan.isReconnect() ? ochre() : frost();
                 head.addView(chip(reloadBadgeText(reloadPlan), badgeColor,
-                        colorWithAlpha(badgeColor, 25)), end(8));
+                        colorWithAlpha(badgeColor, 26)), end(6));
             }
             if (activeProfile) {
-                int stateColor = current.status == VntState.Status.RUNNING ? GREEN : AMBER;
+                int stateColor = current.status == VntState.Status.RUNNING ? sage() : ochre();
                 head.addView(chip(statusLabel(current.status), stateColor,
-                        colorWithAlpha(stateColor, 25)), end(8));
+                        colorWithAlpha(stateColor, 26)), end(6));
             }
             if (!profile.isSubscription()) {
                 ImageButton qr = plainImageButton(com.rustvnt.vntapp.R.drawable.ic_qr_code,
@@ -930,18 +930,18 @@ public final class MainActivity extends AppCompatActivity {
             }
             card.addView(head);
             if (profile.isSubscription()) {
-                card.addView(labelValue("配置来源", "启动时从订阅服务器获取", INDIGO), top(10));
+                card.addView(labelValue("配置来源", "启动时从订阅服务器获取", frost()), top(6));
             } else {
-                card.addView(labelValue("网络编号", config.optString("network_code", "-"), INDIGO), top(10));
+                card.addView(labelValue("网络编号", config.optString("network_code", "-"), frost()), top(6));
                 JSONArray servers = config.optJSONArray("server");
-                card.addView(labelValue("服务器", servers == null ? "-" : servers.optString(0), textBody()), top(7));
+                card.addView(labelValue("服务器", servers == null ? "-" : servers.optString(0), textBody()), top(4));
             }
             LinearLayout buttons = row();
             Button connection;
             if (activeProfile) {
                 connection = current.status == VntState.Status.STOPPING
                         ? ghost("停止中")
-                        : danger(current.status == VntState.Status.STARTING ? "取消启动" : "停止");
+                        : danger(current.status == VntState.Status.STARTING ? "取消" : "停止");
                 connection.setEnabled(current.status != VntState.Status.STOPPING);
                 if (connection.isEnabled()) connection.setOnClickListener(v -> confirmStop());
             } else {
@@ -949,31 +949,31 @@ public final class MainActivity extends AppCompatActivity {
                 connection.setEnabled(!sessionActive);
                 if (sessionActive) {
                     connection.setTextColor(textMuted());
-                    connection.setBackground(round(bgInput(), 9, border(), 1));
+                    connection.setBackground(round(bgInput(), 5, border(), 1));
                 } else {
                     connection.setOnClickListener(v -> requestVpn(profile));
                 }
             }
-            buttons.addView(connection, end(8));
+            buttons.addView(connection, end(6));
             if (activeProfile && current.status == VntState.Status.RUNNING) {
                 Button reload = reloadPlan != null && reloadPlan.hasChanges()
                         ? primary(reloadButtonText(reloadPlan))
                         : ghost("重载");
                 reload.setOnClickListener(v -> requestReload(profile, reloadPlan, true));
-                buttons.addView(reload, end(8));
+                buttons.addView(reload, end(6));
             }
             Button edit = ghost("编辑");
             edit.setOnClickListener(v -> editProfile(profile));
-            buttons.addView(edit, end(8));
+            buttons.addView(edit, end(6));
             Button delete = ghost("删除");
             delete.setEnabled(!activeProfile);
-            delete.setTextColor(activeProfile ? textMuted() : RED);
+            delete.setTextColor(activeProfile ? textMuted() : rose());
             delete.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("删除配置")
                     .setMessage("确定要删除 “" + profile.name + "” 吗？")
                     .setNegativeButton("取消", null).setPositiveButton("删除", (d, w) -> { store.delete(profile.id); render(); }).show());
             buttons.addView(delete);
-            card.addView(buttons, top(14));
-            pageHost.addView(card, top(12));
+            card.addView(buttons, top(10));
+            pageHost.addView(card, top(8));
         }
     }
 
@@ -983,30 +983,30 @@ public final class MainActivity extends AppCompatActivity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(com.rustvnt.vntapp.R.drawable.vnt_icon);
         logo.setContentDescription("VNT");
-        hero.addView(logo, size(64, 64));
-        hero.addView(text("VNT", 20, true, textStrong()), top(12));
-        hero.addView(text("简单、高效的异地组网与内网穿透工具", 13, false, textMuted()), top(5));
-        hero.addView(text("Android 客户端 v" + currentVersion + " · Rust 核心 " + coreVersion(),
-                11, false, textMuted()), top(10));
+        hero.addView(logo, size(48, 48));
+        hero.addView(text("VNT", 16, true, textStrong()), top(8));
+        hero.addView(text("简单、高效的异地组网与内网穿透工具", 12, false, textMuted()), top(3));
+        hero.addView(text("Android v" + currentVersion + " · Rust 核心 " + coreVersion(),
+                11, false, textMuted()), top(6));
         pageHost.addView(hero);
 
         LinearLayout update = card();
-        update.addView(text("版本更新", 15, true, textStrong()));
-        update.addView(text("当前版本 v" + currentVersion, 13, false, textMuted()), top(9));
+        update.addView(text("版本更新", 13, true, textStrong()));
+        update.addView(text("当前版本 v" + currentVersion, 12, false, textMuted()), top(5));
         Button checkUpdate = primary("检查更新");
         checkUpdate.setOnClickListener(v -> checkForUpdates(checkUpdate, currentVersion));
-        update.addView(checkUpdate, top(12));
-        pageHost.addView(update, top(14));
+        update.addView(checkUpdate, top(8));
+        pageHost.addView(update, top(10));
 
         LinearLayout source = card();
-        source.addView(text("开源项目", 15, true, textStrong()));
-        source.addView(text("项目代码、使用说明和问题反馈均托管在 GitHub", 13, false, textMuted()), top(9));
-        TextView repositoryUrl = text("github.com/jjundot/vnt", 13, true, INDIGO);
+        source.addView(text("开源项目", 13, true, textStrong()));
+        source.addView(text("项目代码、使用说明和问题反馈均托管在 GitHub", 12, false, textMuted()), top(5));
+        TextView repositoryUrl = text("github.com/jjundot/vnt", 12, true, frost());
         repositoryUrl.setTextIsSelectable(true);
         repositoryUrl.setOnClickListener(v -> copyToClipboard(
                 "VNT GitHub 地址", "https://github.com/jjundot/vnt"));
-        source.addView(repositoryUrl, top(12));
-        pageHost.addView(source, top(14));
+        source.addView(repositoryUrl, top(8));
+        pageHost.addView(source, top(10));
     }
 
     private void copyToClipboard(String label, String value) {
@@ -1232,7 +1232,7 @@ public final class MainActivity extends AppCompatActivity {
         CheckBox allowIkev2 = toggle(transport, "允许 IKEv2 客户端", "信任服务端注入并固定中继 IKEv2 流量",
                 "允许与 IKEv2/IPsec 客户端互通。此路径不使用 VNT 节点间密码的端到端加密，只应连接受信任的服务端。",
                 config.optBoolean("allow_ikev2", false));
-        notice(transport, "安全提示：IKEv2 流量不会使用 VNT 节点间 password 加密。", AMBER);
+        notice(transport, "安全提示：IKEv2 流量不会使用 VNT 节点间 password 加密。", ochre());
 
         LinearLayout security = section(form, "安全配置", false);
         EditText password = field(security, "组网加密密码", config.optString("password"), true,
@@ -1361,7 +1361,7 @@ public final class MainActivity extends AppCompatActivity {
                     dnsServersSub.setText(s);
             }
         });
-        notice(subNetwork, "订阅模式只在本机保存 DNS；本机子网公布请用手动配置。", INDIGO);
+        notice(subNetwork, "订阅模式只在本机保存 DNS；本机子网公布请用手动配置。", frost());
         testSubscription.setOnClickListener(v -> {
             String value = subscription.getText().toString().trim();
             if (!value.startsWith("vnt2://join/2/")) { toast("订阅链接格式无效"); return; }
@@ -1378,14 +1378,14 @@ public final class MainActivity extends AppCompatActivity {
                             + remote.toString(2);
                     runOnUiThread(() -> {
                         subscriptionPreview.setText(preview);
-                        subscriptionPreview.setTextColor(GREEN);
+                        subscriptionPreview.setTextColor(sage());
                         subscriptionPreview.setVisibility(View.VISIBLE);
                     });
                 } catch (Throwable error) {
                     runOnUiThread(() -> {
                         subscriptionPreview.setText(String.format(Locale.CHINA,
                                 "测试失败：%s", rootMessage(error)));
-                        subscriptionPreview.setTextColor(RED);
+                        subscriptionPreview.setTextColor(rose());
                         subscriptionPreview.setVisibility(View.VISIBLE);
                     });
                 } finally {
@@ -1419,8 +1419,8 @@ public final class MainActivity extends AppCompatActivity {
         Runnable showSelectedPage = () -> {
             manualScroll.setVisibility(subscriptionMode[0] ? View.GONE : View.VISIBLE);
             subscriptionScroll.setVisibility(subscriptionMode[0] ? View.VISIBLE : View.GONE);
-            manualTab.setTextColor(subscriptionMode[0] ? textMuted() : INDIGO);
-            subscriptionTab.setTextColor(subscriptionMode[0] ? INDIGO : textMuted());
+            manualTab.setTextColor(subscriptionMode[0] ? textMuted() : frost());
+            subscriptionTab.setTextColor(subscriptionMode[0] ? frost() : textMuted());
         };
         manualTab.setOnClickListener(v -> { subscriptionMode[0] = false; showSelectedPage.run(); });
         subscriptionTab.setOnClickListener(v -> { subscriptionMode[0] = true; showSelectedPage.run(); });
@@ -1556,7 +1556,7 @@ public final class MainActivity extends AppCompatActivity {
         String initialGateway = VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input"));
         LinearLayout gatewayBox = column();
         gatewayBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        gatewayBox.setBackground(round(colorWithAlpha(INDIGO, dark ? 26 : 16), 10, colorWithAlpha(INDIGO, 70), 1));
+        gatewayBox.setBackground(round(frostBg(), 5, frostBorder(), 1));
         fieldLabel(gatewayBox, "默认出口网关（远端 VNT 节点 IP）",
                 "全局和智能分流模式下的默认公网出口节点虚拟 IP（独立管理，不会出现在下方自定义入栈网段中）。请确保远端节点在 output 中放行了 0.0.0.0/0；留空时若开启「自动同步节点子网」将自动使用远端上报的默认出口。");
         LinearLayout gatewayRow = row();
@@ -1793,7 +1793,7 @@ public final class MainActivity extends AppCompatActivity {
             content.addView(text("IKEv2 客户端：" + (allowIkev2 ? "允许" : "不允许"),
                     13, false, textBody()), top(6));
             content.addView(text("二维码包含组网凭据，请仅分享给可信设备。",
-                    12, false, AMBER), top(12));
+                    12, false, ochre()), top(10));
 
             new AlertDialog.Builder(this)
                     .setTitle("扫码加入网络")
@@ -2032,43 +2032,43 @@ public final class MainActivity extends AppCompatActivity {
         field.setHintTextColor(textMuted());
         field.setSingleLine(true);
         if (password) field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        field.setPadding(dp(12), dp(9), dp(12), dp(9));
-        field.setBackground(round(bgInput(), 9, border(), 1));
+        field.setPadding(dp(10), dp(7), dp(10), dp(7));
+        field.setBackground(round(bgInput(), 5, border(), 1));
         return field;
     }
 
     private LinearLayout section(LinearLayout form, String title, boolean expanded) {
         LinearLayout wrapper = column();
-        wrapper.setBackground(round(bgCard(), 12, border(), 1));
+        wrapper.setBackground(round(bgCard(), 6, border(), 1));
         LinearLayout header = row();
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(14), dp(13), dp(14), dp(13));
-        header.addView(text(title, 15, true, textStrong()), weighted());
+        header.setPadding(dp(12), dp(10), dp(12), dp(10));
+        header.addView(text(title, 13.5f, true, textStrong()), weighted());
         ImageView chevron = new ImageView(this);
         chevron.setImageResource(R.drawable.ic_chevron_down);
         chevron.setColorFilter(textMuted());
-        chevron.setPadding(dp(6), dp(6), dp(6), dp(6));
+        chevron.setPadding(dp(5), dp(5), dp(5), dp(5));
         chevron.setRotation(expanded ? 180f : 0f);
-        header.addView(chevron, size(32, 32));
+        header.addView(chevron, size(28, 28));
         LinearLayout body = column();
-        body.setPadding(dp(14), 0, dp(14), dp(14));
+        body.setPadding(dp(12), 0, dp(12), dp(12));
         body.setVisibility(expanded ? View.VISIBLE : View.GONE);
         header.setOnClickListener(v -> {
             boolean show = body.getVisibility() != View.VISIBLE;
             body.setVisibility(show ? View.VISIBLE : View.GONE);
-            chevron.animate().rotation(show ? 180f : 0f).setDuration(200).start();
+            chevron.animate().rotation(show ? 180f : 0f).setDuration(180).start();
         });
         wrapper.addView(header);
         wrapper.addView(body);
-        form.addView(wrapper, top(12));
+        form.addView(wrapper, top(8));
         return body;
     }
 
     private void notice(LinearLayout form, String value, int color) {
-        TextView notice = text(value, 11, false, dark ? Color.rgb(253, 230, 138) : Color.rgb(146, 64, 14));
-        notice.setPadding(dp(11), dp(9), dp(11), dp(9));
-        notice.setBackground(round(colorWithAlpha(color, dark ? 34 : 20), 8, colorWithAlpha(color, 100), 1));
-        form.addView(notice, top(9));
+        TextView notice = text(value, 11, false, color);
+        notice.setPadding(dp(10), dp(7), dp(10), dp(7));
+        notice.setBackground(round(colorWithAlpha(color, dark ? 34 : 24), 5, colorWithAlpha(color, 75), 1));
+        form.addView(notice, top(8));
     }
 
     /** 与输入框同风格的下拉框适配器：文字配色与内边距跟随当前主题。 */
@@ -2100,11 +2100,11 @@ public final class MainActivity extends AppCompatActivity {
     /** 圆角边框容器 + 右侧箭头，替代 Spinner 默认样式。 */
     private FrameLayout spinnerBox(Spinner spinner) {
         FrameLayout box = new FrameLayout(this);
-        box.setBackground(round(bgInput(), 9, border(), 1));
+        box.setBackground(round(bgInput(), 5, border(), 1));
         spinner.setBackgroundColor(Color.TRANSPARENT);
-        spinner.setPopupBackgroundDrawable(round(bgHeader(), 9, border(), 1));
+        spinner.setPopupBackgroundDrawable(round(bgCard(), 5, border(), 1));
         box.addView(spinner, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
         TextView arrow = text("▾", 13, false, textMuted());
         FrameLayout.LayoutParams arrowParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2230,7 +2230,7 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams fieldParams = weighted();
             rowLayout.addView(field, fieldParams);
             Button remove = ghost("✕");
-            remove.setTextColor(RED);
+            remove.setTextColor(rose());
             remove.setOnClickListener(v -> {
                 rows.removeView(rowLayout);
                 inputs.remove(field);
@@ -2257,58 +2257,60 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void sectionTitle(String value) { pageHost.addView(text(value, 16, true, textStrong()), top(20)); }
+    private void sectionTitle(String value) { pageHost.addView(text(value, 12.5f, true, textMuted()), top(12)); }
 
     private void empty(String value) {
-        TextView empty = text(value, 13, false, textMuted());
+        TextView empty = text(value, 12, false, textMuted());
         empty.setGravity(Gravity.CENTER);
-        empty.setPadding(dp(16), dp(38), dp(16), dp(38));
-        empty.setBackground(round(bgCard(), 12, border(), 1));
-        pageHost.addView(empty, top(14));
+        empty.setPadding(dp(14), dp(24), dp(14), dp(24));
+        empty.setBackground(round(bgCard(), 6, border(), 1));
+        pageHost.addView(empty, top(8));
     }
 
     private LinearLayout statCard(String label, String value) {
         LinearLayout card = card();
-        card.setPadding(dp(15), dp(15), dp(15), dp(15));
-        card.addView(text(label, 12, true, textMuted()));
-        card.addView(text(value, 23, true, textStrong()), top(7));
+        card.setPadding(dp(11), dp(9), dp(11), dp(9));
+        card.addView(text(label, 11, false, textMuted()));
+        TextView num = text(value, 18, true, textStrong());
+        num.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        card.addView(num, top(3));
         return card;
     }
 
     private LinearLayout card() {
         LinearLayout card = column();
-        card.setPadding(dp(18), dp(18), dp(18), dp(18));
-        card.setBackground(round(bgCard(), 12, border(), 1));
-        card.setElevation(dp(1));
+        card.setPadding(dp(12), dp(11), dp(12), dp(11));
+        card.setBackground(round(bgCard(), 6, border(), 1));
+        card.setElevation(0);
         return card;
     }
 
     private TextView labelValue(String label, String value, int valueColor) {
-        TextView text = text(label + ":  " + value, 13, false, textMuted());
-        // A single text view keeps compact mobile cards readable; key values use the page accent elsewhere.
+        TextView text = text(label + ":  " + value, 12, false, textMuted());
         if (label.equals("虚拟 IP") || label.equals("网络编号")) text.setTextColor(valueColor);
         return text;
     }
 
-    private Button primary(String value) { return styledButton(value, INDIGO, Color.WHITE, 0); }
-    private Button danger(String value) { return styledButton(value, RED, Color.WHITE, 0); }
-    private Button ghost(String value) { return styledButton(value, bgInput(), textBody(), border()); }
+    private Button primary(String value) { return styledButton(value, frostBg(), frost(), frostBorder()); }
+    private Button danger(String value) { return styledButton(value, roseBg(), rose(), roseBorder()); }
+    private Button ghost(String value) { return styledButton(value, bgCard(), textBody(), border()); }
 
     private Button styledButton(String value, int background, int foreground, int stroke) {
         Button button = new Button(this);
         button.setText(value);
-        button.setTextSize(13);
+        button.setTextSize(12);
         button.setTextColor(foreground);
         button.setAllCaps(false);
-        button.setMinHeight(dp(40));
-        button.setPadding(dp(14), 0, dp(14), 0);
-        button.setBackground(round(background, 9, stroke, stroke == 0 ? 0 : 1));
+        button.setMinHeight(dp(34));
+        button.setMinimumHeight(dp(34));
+        button.setPadding(dp(11), 0, dp(11), 0);
+        button.setBackground(round(background, 5, stroke, stroke == 0 ? 0 : 1));
         return button;
     }
 
     private Button iconButton(String value) {
         Button button = ghost(value);
-        button.setTextSize(20);
+        button.setTextSize(18);
         button.setPadding(0, 0, 0, 0);
         button.setBackgroundColor(Color.TRANSPARENT);
         return button;
@@ -2318,10 +2320,10 @@ public final class MainActivity extends AppCompatActivity {
         ImageButton button = new ImageButton(this);
         button.setImageResource(drawable);
         button.setContentDescription(description);
-        button.setPadding(dp(8), dp(8), dp(8), dp(8));
-        button.setMinimumWidth(dp(40));
-        button.setMinimumHeight(dp(40));
-        button.setBackground(round(bgInput(), 9, border(), 1));
+        button.setPadding(dp(7), dp(7), dp(7), dp(7));
+        button.setMinimumWidth(dp(34));
+        button.setMinimumHeight(dp(34));
+        button.setBackground(round(bgCard(), 5, border(), 1));
         return button;
     }
 
@@ -2332,10 +2334,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private TextView chip(String value, int foreground, int background) {
-        TextView chip = text(value, 11, true, foreground);
+        TextView chip = text(value, 10.5f, true, foreground);
         chip.setGravity(Gravity.CENTER);
-        chip.setPadding(dp(9), dp(5), dp(9), dp(5));
-        chip.setBackground(round(background, 8, border(), 1));
+        chip.setPadding(dp(7), dp(3), dp(7), dp(3));
+        chip.setBackground(round(background, 4, border(), 1));
         return chip;
     }
 
@@ -2359,15 +2361,31 @@ public final class MainActivity extends AppCompatActivity {
         return drawable;
     }
 
-    private int bgPage() { return dark ? Color.rgb(2, 6, 23) : Color.rgb(248, 250, 252); }
-    private int bgHeader() { return dark ? Color.rgb(15, 23, 42) : Color.WHITE; }
-    private int bgCard() { return dark ? Color.rgb(15, 23, 42) : Color.WHITE; }
-    private int bgInput() { return dark ? Color.rgb(30, 41, 59) : Color.WHITE; }
-    private int bgChip() { return dark ? Color.rgb(30, 41, 59) : Color.rgb(248, 250, 252); }
-    private int border() { return dark ? Color.rgb(51, 65, 85) : Color.rgb(226, 232, 240); }
-    private int textStrong() { return dark ? Color.WHITE : Color.rgb(15, 23, 42); }
-    private int textBody() { return dark ? Color.rgb(226, 232, 240) : Color.rgb(51, 65, 85); }
-    private int textMuted() { return dark ? Color.rgb(148, 163, 184) : Color.rgb(100, 116, 139); }
+    /* Nord Snow Light / Nord Polar Night Dark palette */
+    private int bgPage() { return dark ? Color.rgb(23, 27, 34) : Color.rgb(233, 237, 243); }
+    private int bgHeader() { return dark ? Color.rgb(20, 24, 31) : Color.rgb(238, 242, 247); }
+    private int bgList() { return dark ? Color.rgb(25, 29, 37) : Color.rgb(242, 245, 249); }
+    private int bgCard() { return dark ? Color.rgb(29, 34, 43) : Color.rgb(249, 250, 252); }
+    private int bgInput() { return dark ? Color.rgb(36, 42, 53) : Color.rgb(242, 245, 249); }
+    private int bgChip() { return dark ? Color.rgb(36, 42, 53) : Color.rgb(237, 241, 246); }
+    private int border() { return dark ? Color.rgb(45, 52, 66) : Color.rgb(214, 221, 231); }
+    private int borderSoft() { return dark ? Color.rgb(38, 44, 56) : Color.rgb(228, 233, 240); }
+    private int textStrong() { return dark ? Color.rgb(216, 222, 233) : Color.rgb(36, 43, 56); }
+    private int textBody() { return dark ? Color.rgb(195, 203, 217) : Color.rgb(62, 71, 86); }
+    private int textMuted() { return dark ? Color.rgb(136, 146, 164) : Color.rgb(92, 103, 122); }
+    private int dotOff() { return dark ? Color.rgb(94, 103, 120) : Color.rgb(168, 179, 196); }
+
+    private int frost() { return dark ? Color.rgb(129, 161, 193) : Color.rgb(77, 109, 142); }
+    private int frostBg() { return colorWithAlpha(frost(), dark ? 40 : 26); }
+    private int frostBorder() { return colorWithAlpha(frost(), dark ? 96 : 76); }
+    private int sage() { return dark ? Color.rgb(143, 188, 187) : Color.rgb(72, 128, 120); }
+    private int sageBg() { return colorWithAlpha(sage(), dark ? 34 : 28); }
+    private int ochre() { return dark ? Color.rgb(203, 171, 120) : Color.rgb(159, 121, 60); }
+    private int ochreBg() { return colorWithAlpha(ochre(), dark ? 34 : 28); }
+    private int ochreBorder() { return colorWithAlpha(ochre(), dark ? 76 : 72); }
+    private int rose() { return dark ? Color.rgb(191, 116, 124) : Color.rgb(158, 85, 93); }
+    private int roseBg() { return colorWithAlpha(rose(), dark ? 36 : 26); }
+    private int roseBorder() { return colorWithAlpha(rose(), dark ? 82 : 72); }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout.LayoutParams size(int width, int height) { return new LinearLayout.LayoutParams(dp(width), dp(height)); }
@@ -2418,8 +2436,8 @@ public final class MainActivity extends AppCompatActivity {
     private int connectionModeColor(VntApi.ClientInfo client) {
         if (!client.online()) return textMuted();
         Integer metric = client.routeMetric();
-        if (metric == null) return AMBER;
-        return metric == 1 ? (dark ? Color.rgb(74, 222, 128) : Color.rgb(21, 128, 61)) : INDIGO;
+        if (metric == null) return ochre();
+        return metric == 1 ? sage() : frost();
     }
 
     private TextView connectionModeView(VntApi.ClientInfo client) {

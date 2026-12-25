@@ -1,17 +1,15 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
+    <!-- Nord Polar Night Dark theme -->
     <style name="Theme.VntApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <!-- Primary brand color. -->
-        <item name="colorPrimary">#6366F1</item>
-        <item name="colorPrimaryVariant">#4F46E5</item>
-        <item name="colorOnPrimary">@color/black</item>
-        <!-- Secondary brand color. -->
-        <item name="colorSecondary">#6366F1</item>
+        <item name="colorPrimary">#81A1C1</item>
+        <item name="colorPrimaryVariant">#5E81AC</item>
+        <item name="colorOnPrimary">#14181F</item>
+        <item name="colorSecondary">#8FBCBB</item>
+        <item name="colorSecondaryVariant">#73A3A2</item>
+        <item name="colorOnSecondary">#14181F</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#0F172A</item>
-        <item name="android:navigationBarColor">#0F172A</item>
-        <item name="colorSecondaryVariant">#4F46E5</item>
-        <item name="colorOnSecondary">@color/white</item>
+        <item name="android:statusBarColor">#14181F</item>
+        <item name="android:navigationBarColor">#171B22</item>
     </style>
 </resources>
