@@ -891,6 +891,7 @@ public final class MainActivity extends AppCompatActivity {
         action.setGravity(Gravity.CENTER_VERTICAL);
         action.addView(text("配置文件", 14, true, textStrong()), weighted());
         ImageButton scan = imageButton(com.rustvnt.vntapp.R.drawable.ic_qr_code_scanner, "扫码加入网络");
+        scan.setColorFilter(frost());
         scan.setOnClickListener(v -> scanNetworkQr());
         action.addView(scan, end(6));
         Button add = primary("＋ 新建");
@@ -925,6 +926,7 @@ public final class MainActivity extends AppCompatActivity {
             if (!profile.isSubscription()) {
                 ImageButton qr = plainImageButton(com.rustvnt.vntapp.R.drawable.ic_qr_code,
                         "显示加入网络二维码");
+                qr.setColorFilter(textMuted());
                 qr.setOnClickListener(v -> showProfileQr(profile));
                 head.addView(qr);
             }
