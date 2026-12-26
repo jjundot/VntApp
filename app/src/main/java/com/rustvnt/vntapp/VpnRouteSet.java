@@ -11,6 +11,7 @@ import java.util.Set;
 final class VpnRouteSet {
     record Route(String address, int prefix) {
         String cidr() { return address + "/" + prefix; }
+        boolean isLoopback() { return address.startsWith("127."); }
     }
 
     private VpnRouteSet() {}
@@ -43,6 +44,20 @@ final class VpnRouteSet {
         Set<String> result = new LinkedHashSet<>();
         for (String route : routes) result.add(parse(route).cidr());
         return result;
+    }
+
+    /**
+     * Computes Android `VpnService.Builder.excludeRoute` prefixes for a `0.0.0.0/0`
+     * default tunnel, omitting loopback (`127.0.0.0/8`) prefixes which Android rejects
+     * with `IllegalArgumentException("Bad address")` and already routes via the local table.
+     */
+    static List<Route> androidExcludeRoutes(List<Route> included) {
+        List<Route> excluded = complement(included);
+        List<Route> filtered = new ArrayList<>(excluded.size());
+        for (Route route : excluded) {
+            if (!route.isLoopback()) filtered.add(route);
+        }
+        return filtered;
     }
 
     /** Computes the exact IPv4 complement (`0.0.0.0/0 \ included`) as disjoint aligned CIDRs. */

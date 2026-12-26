@@ -1221,7 +1221,7 @@ public final class VntVpnService extends VpnService {
                                        RootRoutePlan plan) {
         if (plan != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             addRoute(builder, "0.0.0.0", 0);
-            for (VpnRouteSet.Route excluded : VpnRouteSet.complement(vpnRoutes)) {
+            for (VpnRouteSet.Route excluded : VpnRouteSet.androidExcludeRoutes(vpnRoutes)) {
                 excludeRoute(builder, excluded.address(), excluded.prefix());
             }
             return;
@@ -1658,7 +1658,9 @@ public final class VntVpnService extends VpnService {
         if (prefix < 0 || prefix > 32) throw new IllegalArgumentException("无效排除路由前缀：" + prefix);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
         try {
-            builder.excludeRoute(new IpPrefix(InetAddress.getByAddress(VpnRouteSet.ipv4Bytes(address)), prefix));
+            InetAddress inetAddress = InetAddress.getByAddress(VpnRouteSet.ipv4Bytes(address));
+            if (inetAddress.isLoopbackAddress()) return;
+            builder.excludeRoute(new IpPrefix(inetAddress, prefix));
         } catch (UnknownHostException error) {
             throw new IllegalArgumentException("无效排除路由地址：" + address, error);
         }

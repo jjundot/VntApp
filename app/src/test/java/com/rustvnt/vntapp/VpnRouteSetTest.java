@@ -99,4 +99,21 @@ public class VpnRouteSetTest {
                 VpnRouteSet.parse("240.0.0.0/4"));
         assertTrue(VpnRouteSet.complement(edges).isEmpty());
     }
+
+    @Test public void androidExcludeRoutesOmitsLoopback() {
+        List<VpnRouteSet.Route> reservedAndPrivate = List.of(
+                VpnRouteSet.parse("0.0.0.0/8"),
+                VpnRouteSet.parse("127.0.0.0/8"),
+                VpnRouteSet.parse("169.254.0.0/16"),
+                VpnRouteSet.parse("192.168.0.0/16"),
+                VpnRouteSet.parse("224.0.0.0/4"),
+                VpnRouteSet.parse("240.0.0.0/4"));
+        List<VpnRouteSet.Route> fullIncluded = VpnRouteSet.complement(reservedAndPrivate);
+        List<String> excluded = VpnRouteSet.androidExcludeRoutes(fullIncluded).stream()
+                .map(VpnRouteSet.Route::cidr).collect(Collectors.toList());
+        assertEquals(
+                List.of("0.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16", "224.0.0.0/3"),
+                excluded);
+        assertTrue(excluded.stream().noneMatch(c -> c.startsWith("127.")));
+    }
 }
