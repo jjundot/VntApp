@@ -1,15 +1,15 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Nord Snow Light theme -->
+    <!-- Crisp Nord/Tailscale-level Light theme -->
     <style name="Theme.VntApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-        <item name="colorPrimary">#4D6D8E</item>
-        <item name="colorPrimaryVariant">#3F5D7C</item>
+        <item name="colorPrimary">#3167A3</item>
+        <item name="colorPrimaryVariant">#26568B</item>
         <item name="colorOnPrimary">@color/white</item>
-        <item name="colorSecondary">#488078</item>
-        <item name="colorSecondaryVariant">#3D6E67</item>
+        <item name="colorSecondary">#1D8D6C</item>
+        <item name="colorSecondaryVariant">#167559</item>
         <item name="colorOnSecondary">@color/white</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#EEF2F7</item>
-        <item name="android:navigationBarColor">#E9EDF3</item>
+        <item name="android:statusBarColor">#F3F6FA</item>
+        <item name="android:navigationBarColor">#E8EDF4</item>
     </style>
 </resources>

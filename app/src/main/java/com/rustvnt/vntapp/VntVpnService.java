@@ -1591,7 +1591,7 @@ public final class VntVpnService extends VpnService {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_vnt)
-                .setColor(0xFF4D6D8E)
+                .setColor(0xFF3167A3)
                 .setContentTitle(connected ? "VNT 虚拟网络已连接" : "VNT 正在启动")
                 .setContentText(text)
                 .setContentIntent(pendingOpen)

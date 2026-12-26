@@ -21,6 +21,7 @@ import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -66,8 +67,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -404,9 +407,9 @@ public final class MainActivity extends AppCompatActivity {
         for (int i = 0; i < navViews.size(); i++) {
             boolean active = navPages.get(i) == page;
             TextView item = navViews.get(i);
-            item.setTextColor(active ? textStrong() : textBody());
+            item.setTextColor(active ? frost() : textBody());
             item.setTypeface(Typeface.create("sans", active ? Typeface.BOLD : Typeface.NORMAL));
-            item.setBackground(active ? round(bgCard(), 5, border(), 1) : round(Color.TRANSPARENT, 5, 0, 0));
+            item.setBackground(active ? round(frostBg(), 5, frostBorder(), 1) : round(Color.TRANSPARENT, 5, 0, 0));
         }
     }
 
@@ -872,10 +875,30 @@ public final class MainActivity extends AppCompatActivity {
         if (current.status != VntState.Status.RUNNING) { empty("暂无运行中的组网实例"); return; }
         sectionTitle("路由表");
         if (current.routes.isEmpty()) { empty("暂未发现可用路由"); return; }
+        Map<String, String> nameByIp = new HashMap<>();
+        for (VntApi.ClientInfo client : current.clients) {
+            if (client.ip() != null && client.name() != null) {
+                String trimmed = client.name().trim();
+                if (!trimmed.isEmpty()) nameByIp.put(client.ip(), trimmed);
+            }
+        }
         for (VntApi.RouteInfo group : current.routes) {
             LinearLayout card = card();
-            TextView ipView = text(group.ip(), 13, true, frost());
-            ipView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            String peerName = nameByIp.get(group.ip());
+            TextView ipView;
+            if (peerName != null && !peerName.isEmpty()) {
+                String ipPart = "(" + group.ip() + ")";
+                String full = peerName + " " + ipPart;
+                SpannableString span = new SpannableString(full);
+                int ipStart = peerName.length() + 1;
+                span.setSpan(new ForegroundColorSpan(frost()), ipStart, full.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                span.setSpan(new TypefaceSpan("monospace"), ipStart, full.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ipView = text("", 13, true, textStrong());
+                ipView.setText(span);
+            } else {
+                ipView = text(group.ip(), 13, true, frost());
+                ipView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            }
             card.addView(ipView);
             if (group.routes().isEmpty()) card.addView(text("暂无路由", 12, false, textMuted()), top(6));
             for (VntApi.RouteDetail route : group.routes()) {
@@ -2339,7 +2362,8 @@ public final class MainActivity extends AppCompatActivity {
         TextView chip = text(value, 10.5f, true, foreground);
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(7), dp(3), dp(7), dp(3));
-        chip.setBackground(round(background, 4, border(), 1));
+        int strokeColor = background == bgChip() ? border() : colorWithAlpha(foreground, dark ? 86 : 78);
+        chip.setBackground(round(background, 4, strokeColor, 1));
         return chip;
     }
 
@@ -2363,31 +2387,31 @@ public final class MainActivity extends AppCompatActivity {
         return drawable;
     }
 
-    /* Nord Snow Light / Nord Polar Night Dark palette */
-    private int bgPage() { return dark ? Color.rgb(23, 27, 34) : Color.rgb(233, 237, 243); }
-    private int bgHeader() { return dark ? Color.rgb(20, 24, 31) : Color.rgb(238, 242, 247); }
-    private int bgList() { return dark ? Color.rgb(25, 29, 37) : Color.rgb(242, 245, 249); }
-    private int bgCard() { return dark ? Color.rgb(29, 34, 43) : Color.rgb(249, 250, 252); }
-    private int bgInput() { return dark ? Color.rgb(36, 42, 53) : Color.rgb(242, 245, 249); }
-    private int bgChip() { return dark ? Color.rgb(36, 42, 53) : Color.rgb(237, 241, 246); }
-    private int border() { return dark ? Color.rgb(45, 52, 66) : Color.rgb(214, 221, 231); }
-    private int borderSoft() { return dark ? Color.rgb(38, 44, 56) : Color.rgb(228, 233, 240); }
-    private int textStrong() { return dark ? Color.rgb(216, 222, 233) : Color.rgb(36, 43, 56); }
-    private int textBody() { return dark ? Color.rgb(195, 203, 217) : Color.rgb(62, 71, 86); }
-    private int textMuted() { return dark ? Color.rgb(136, 146, 164) : Color.rgb(92, 103, 122); }
-    private int dotOff() { return dark ? Color.rgb(94, 103, 120) : Color.rgb(168, 179, 196); }
+    /* Balanced-contrast Nord / Tailscale-like Light & Dark palette */
+    private int bgPage() { return dark ? Color.rgb(18, 22, 30) : Color.rgb(232, 237, 244); }
+    private int bgHeader() { return dark ? Color.rgb(20, 25, 35) : Color.rgb(243, 246, 250); }
+    private int bgList() { return dark ? Color.rgb(22, 27, 37) : Color.rgb(246, 248, 251); }
+    private int bgCard() { return dark ? Color.rgb(26, 32, 44) : Color.WHITE; }
+    private int bgInput() { return dark ? Color.rgb(35, 43, 57) : Color.rgb(239, 243, 248); }
+    private int bgChip() { return dark ? Color.rgb(35, 43, 57) : Color.rgb(239, 243, 248); }
+    private int border() { return dark ? Color.rgb(48, 59, 79) : Color.rgb(205, 215, 228); }
+    private int borderSoft() { return dark ? Color.rgb(37, 46, 63) : Color.rgb(223, 230, 240); }
+    private int textStrong() { return dark ? Color.rgb(232, 237, 244) : Color.rgb(26, 34, 50); }
+    private int textBody() { return dark ? Color.rgb(203, 213, 227) : Color.rgb(56, 68, 87); }
+    private int textMuted() { return dark ? Color.rgb(147, 161, 183) : Color.rgb(94, 107, 127); }
+    private int dotOff() { return dark ? Color.rgb(97, 112, 135) : Color.rgb(159, 170, 188); }
 
-    private int frost() { return dark ? Color.rgb(129, 161, 193) : Color.rgb(77, 109, 142); }
-    private int frostBg() { return colorWithAlpha(frost(), dark ? 40 : 26); }
-    private int frostBorder() { return colorWithAlpha(frost(), dark ? 96 : 76); }
-    private int sage() { return dark ? Color.rgb(143, 188, 187) : Color.rgb(72, 128, 120); }
-    private int sageBg() { return colorWithAlpha(sage(), dark ? 34 : 28); }
-    private int ochre() { return dark ? Color.rgb(203, 171, 120) : Color.rgb(159, 121, 60); }
+    private int frost() { return dark ? Color.rgb(107, 158, 232) : Color.rgb(49, 103, 163); }
+    private int frostBg() { return colorWithAlpha(frost(), dark ? 38 : 26); }
+    private int frostBorder() { return colorWithAlpha(frost(), dark ? 98 : 82); }
+    private int sage() { return dark ? Color.rgb(75, 196, 156) : Color.rgb(29, 141, 108); }
+    private int sageBg() { return colorWithAlpha(sage(), dark ? 34 : 26); }
+    private int ochre() { return dark ? Color.rgb(228, 178, 92) : Color.rgb(181, 121, 23); }
     private int ochreBg() { return colorWithAlpha(ochre(), dark ? 34 : 28); }
-    private int ochreBorder() { return colorWithAlpha(ochre(), dark ? 76 : 72); }
-    private int rose() { return dark ? Color.rgb(191, 116, 124) : Color.rgb(158, 85, 93); }
-    private int roseBg() { return colorWithAlpha(rose(), dark ? 36 : 26); }
-    private int roseBorder() { return colorWithAlpha(rose(), dark ? 82 : 72); }
+    private int ochreBorder() { return colorWithAlpha(ochre(), dark ? 90 : 82); }
+    private int rose() { return dark ? Color.rgb(224, 117, 128) : Color.rgb(189, 70, 83); }
+    private int roseBg() { return colorWithAlpha(rose(), dark ? 34 : 24); }
+    private int roseBorder() { return colorWithAlpha(rose(), dark ? 94 : 80); }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout.LayoutParams size(int width, int height) { return new LinearLayout.LayoutParams(dp(width), dp(height)); }
