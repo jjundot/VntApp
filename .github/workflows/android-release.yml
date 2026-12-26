@@ -158,7 +158,18 @@ jobs:
           if [[ "$VARIANT" != "universal" ]]; then
             gradle_args+=(-PvntAbi="$VARIANT")
           fi
-          if ! ./gradlew --console=plain "${gradle_args[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle-release.log"; then
+          gradle_ok=0
+          for attempt in 1 2 3; do
+            if ./gradlew --console=plain "${gradle_args[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle-release.log"; then
+              gradle_ok=1
+              break
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              echo "Gradle attempt $attempt failed; retrying in 10s..." >&2
+              sleep 10
+            fi
+          done
+          if [[ "$gradle_ok" -ne 1 ]]; then
             message="$(awk '/^\* What went wrong:/{show=1; next} /^\* Try:/{show=0} show' "$RUNNER_TEMP/gradle-release.log" | head -c 4000 || true)"
             message="${message:-Gradle failed before reporting a build error.}"
             message="${message//'%'/'%25'}"
