@@ -2,6 +2,7 @@ package com.rustvnt.vntapp;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,6 +43,78 @@ final class VpnRouteSet {
         Set<String> result = new LinkedHashSet<>();
         for (String route : routes) result.add(parse(route).cidr());
         return result;
+    }
+
+    /** Computes the exact IPv4 complement (`0.0.0.0/0 \ included`) as disjoint aligned CIDRs. */
+    static List<Route> complement(List<Route> included) {
+        final long allIpv4End = 1L << 32;
+        if (included == null || included.isEmpty()) {
+            return List.of(new Route("0.0.0.0", 0));
+        }
+        List<long[]> ranges = new ArrayList<>(included.size());
+        for (Route route : included) {
+            if (route.prefix() < 0 || route.prefix() > 32) {
+                throw new IllegalArgumentException("无效路由前缀：" + route.cidr());
+            }
+            long addr = Integer.toUnsignedLong(parseIpv4(route.address(), route.cidr()));
+            long size = 1L << (32 - route.prefix());
+            long start = route.prefix() == 0 ? 0L : (addr & ~(size - 1L));
+            long end = Math.min(allIpv4End, start + size);
+            if (start < end) ranges.add(new long[]{start, end});
+        }
+        if (ranges.isEmpty()) {
+            return List.of(new Route("0.0.0.0", 0));
+        }
+        ranges.sort(Comparator.comparingLong(r -> r[0]));
+        List<long[]> merged = new ArrayList<>(ranges.size());
+        for (long[] range : ranges) {
+            if (!merged.isEmpty() && range[0] <= merged.get(merged.size() - 1)[1]) {
+                long[] last = merged.get(merged.size() - 1);
+                last[1] = Math.max(last[1], range[1]);
+            } else {
+                merged.add(new long[]{range[0], range[1]});
+            }
+        }
+        List<Route> excluded = new ArrayList<>();
+        long cursor = 0L;
+        for (long[] range : merged) {
+            if (cursor < range[0]) {
+                appendRangeCidrs(excluded, cursor, range[0]);
+            }
+            cursor = Math.max(cursor, range[1]);
+        }
+        if (cursor < allIpv4End) {
+            appendRangeCidrs(excluded, cursor, allIpv4End);
+        }
+        return excluded;
+    }
+
+    static byte[] ipv4Bytes(String address) {
+        int raw = parseIpv4(address, address);
+        return new byte[]{
+                (byte) ((raw >>> 24) & 255),
+                (byte) ((raw >>> 16) & 255),
+                (byte) ((raw >>> 8) & 255),
+                (byte) (raw & 255)
+        };
+    }
+
+    private static void appendRangeCidrs(List<Route> out, long start, long end) {
+        long pos = start;
+        while (pos < end) {
+            long remaining = end - pos;
+            int alignBits = pos == 0L ? 32 : Math.min(32, Long.numberOfTrailingZeros(pos));
+            int sizeBits = 63 - Long.numberOfLeadingZeros(remaining);
+            int hostBits = Math.min(alignBits, sizeBits);
+            int prefix = 32 - hostBits;
+            out.add(new Route(formatIpv4(pos), prefix));
+            pos += 1L << hostBits;
+        }
+    }
+
+    private static String formatIpv4(long value) {
+        return ((value >>> 24) & 255) + "." + ((value >>> 16) & 255) + "."
+                + ((value >>> 8) & 255) + "." + (value & 255);
     }
 
     private static void add(LinkedHashMap<String, Route> routes, String value) {

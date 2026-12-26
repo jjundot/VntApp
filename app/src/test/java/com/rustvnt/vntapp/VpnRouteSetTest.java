@@ -71,4 +71,32 @@ public class VpnRouteSetTest {
                 () -> RootRouteMode.FULL.routes("10.26.0.8", 24,
                         List.of("192.168.8.0/24,10.26.0.3")));
     }
+
+    @Test public void complementCoversExactDisjointIpv4Space() {
+        assertEquals(List.of("0.0.0.0/0"),
+                VpnRouteSet.complement(List.of()).stream()
+                        .map(VpnRouteSet.Route::cidr).collect(Collectors.toList()));
+        assertTrue(VpnRouteSet.complement(List.of(new VpnRouteSet.Route("0.0.0.0", 0))).isEmpty());
+
+        List<VpnRouteSet.Route> lan = List.of(
+                VpnRouteSet.parse("192.168.226.0/24"),
+                VpnRouteSet.parse("192.168.60.0/24"),
+                VpnRouteSet.parse("198.18.0.2/32"));
+        List<VpnRouteSet.Route> excluded = VpnRouteSet.complement(lan);
+        assertFalse(excluded.isEmpty());
+        // Double complement must recover the exact sorted disjoint included set.
+        List<VpnRouteSet.Route> roundTrip = VpnRouteSet.complement(excluded);
+        assertEquals(
+                List.of("192.168.60.0/24", "192.168.226.0/24", "198.18.0.2/32"),
+                roundTrip.stream().map(VpnRouteSet.Route::cidr).collect(Collectors.toList()));
+
+        // Overlapping and adjacent routes merge cleanly without overflowing 255.255.255.255.
+        List<VpnRouteSet.Route> edges = List.of(
+                VpnRouteSet.parse("0.0.0.0/1"),
+                VpnRouteSet.parse("128.0.0.0/2"),
+                VpnRouteSet.parse("192.0.0.0/3"),
+                VpnRouteSet.parse("224.0.0.0/4"),
+                VpnRouteSet.parse("240.0.0.0/4"));
+        assertTrue(VpnRouteSet.complement(edges).isEmpty());
+    }
 }

@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       vnt_tag:
-        description: jjundot/vnt tag to build (default v2.0.24)
+        description: jjundot/vnt tag to build (default v2.0.25)
         required: false
         type: string
 
@@ -24,7 +24,7 @@ concurrency:
 
 env:
   VNT_REPOSITORY: jjundot/vnt
-  DEFAULT_VNT_TAG: v2.0.24
+  DEFAULT_VNT_TAG: v2.0.25
 
 jobs:
   metadata:

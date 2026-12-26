@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
+import android.net.IpPrefix;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -21,6 +22,7 @@ import android.os.Looper;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.system.OsConstants;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -36,6 +38,8 @@ import com.vnt.VntNetwork;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.lang.ref.WeakReference;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1154,10 +1158,10 @@ public final class VntVpnService extends VpnService {
         List<VpnRouteSet.Route> vpnRoutes = plan == null ? rootRouteMode.routes(ip, prefixLen, inbound)
                 : VpnRouteSet.rebuild(ip, prefixLen, plan.vpn());
         rememberTunRoutes(vpnRoutes);
-        for (VpnRouteSet.Route route : vpnRoutes) {
-            addRoute(builder, route.address(), route.prefix());
-        }
-        configureIpv6(builder, ip, plan, systemGatewayEnabled);
+        boolean blockIpv6 = shouldBlockIpv6(plan, systemGatewayEnabled);
+        configureBuilderPlatform(builder, blockIpv6);
+        applyVpnRoutes(builder, vpnRoutes, plan);
+        configureIpv6(builder, ip, blockIpv6);
         configureDns(builder, ip, plan, rootRouteMode, activeDns);
         ParcelFileDescriptor established = builder.establish();
         if (established != null) vpnRoutePlan = plan;
@@ -1183,19 +1187,53 @@ public final class VntVpnService extends VpnService {
         List<VpnRouteSet.Route> vpnRoutes = plan == null ? routeMode.routes(ip, prefixLen, routes)
                 : VpnRouteSet.rebuild(ip, prefixLen, plan.vpn());
         rememberTunRoutes(vpnRoutes);
-        for (VpnRouteSet.Route route : vpnRoutes) {
-            addRoute(builder, route.address(), route.prefix());
-        }
-        configureIpv6(builder, ip, plan, config.optBoolean("system_wifi_gateway", false));
+        boolean blockIpv6 = shouldBlockIpv6(plan, config.optBoolean("system_wifi_gateway", false));
+        configureBuilderPlatform(builder, blockIpv6);
+        applyVpnRoutes(builder, vpnRoutes, plan);
+        configureIpv6(builder, ip, blockIpv6);
         configureDns(builder, ip, plan, routeMode, dns);
         ParcelFileDescriptor established = builder.establish();
         if (established != null) vpnRoutePlan = plan;
         return established;
     }
 
+    private static boolean shouldBlockIpv6(RootRoutePlan plan, boolean hotspot) {
+        return plan != null && plan.blockIpv6() && !hotspot;
+    }
+
+    private static void configureBuilderPlatform(Builder builder, boolean blockIpv6) {
+        builder.allowFamily(OsConstants.AF_INET);
+        if (!blockIpv6) {
+            builder.allowFamily(OsConstants.AF_INET6);
+        }
+        builder.allowBypass();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false);
+        }
+    }
+
+    /**
+     * On Android 13+ (API 33+), managed split/direct/full modes install a `0.0.0.0/0`
+     * default route plus native `excludeRoute` (`RTN_THROW`) prefixes for excluded ranges
+     * so `LinkProperties` always keeps a valid IPv4 default route.
+     */
+    private static void applyVpnRoutes(Builder builder, List<VpnRouteSet.Route> vpnRoutes,
+                                       RootRoutePlan plan) {
+        if (plan != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            addRoute(builder, "0.0.0.0", 0);
+            for (VpnRouteSet.Route excluded : VpnRouteSet.complement(vpnRoutes)) {
+                excludeRoute(builder, excluded.address(), excluded.prefix());
+            }
+            return;
+        }
+        for (VpnRouteSet.Route route : vpnRoutes) {
+            addRoute(builder, route.address(), route.prefix());
+        }
+    }
+
     /** Non-root Full mode captures IPv6 into TUN so vnt-core rejects external IPv6 immediately without leaking. */
-    private void configureIpv6(Builder builder, String ipv4, RootRoutePlan plan, boolean hotspot) {
-        if (plan == null || !plan.blockIpv6() || hotspot) return;
+    private void configureIpv6(Builder builder, String ipv4, boolean blockIpv6) {
+        if (!blockIpv6) return;
         String ipv6 = deriveVirtualIpv6(ipv4);
         if (ipv6 != null) {
             builder.addAddress(ipv6, activeVirtualIpv6PrefixLen > 0 ? activeVirtualIpv6PrefixLen : 96);
@@ -1614,6 +1652,16 @@ public final class VntVpnService extends VpnService {
     private static void addRoute(Builder builder, String address, int prefix) {
         if (prefix < 0 || prefix > 32) throw new IllegalArgumentException("无效路由前缀：" + prefix);
         builder.addRoute(address, prefix);
+    }
+
+    private static void excludeRoute(Builder builder, String address, int prefix) {
+        if (prefix < 0 || prefix > 32) throw new IllegalArgumentException("无效排除路由前缀：" + prefix);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        try {
+            builder.excludeRoute(new IpPrefix(InetAddress.getByAddress(VpnRouteSet.ipv4Bytes(address)), prefix));
+        } catch (UnknownHostException error) {
+            throw new IllegalArgumentException("无效排除路由地址：" + address, error);
+        }
     }
 
     private static List<String> arrayStrings(JSONArray array) {
