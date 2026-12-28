@@ -57,6 +57,7 @@ final class AppUpdate {
             c.setConnectTimeout(6000);
             c.setReadTimeout(progress == null ? 6000 : 15000);
             c.setUseCaches(false);
+            c.setRequestProperty("Cache-Control", "no-cache");
             c.setRequestProperty("User-Agent", "VNT-Android");
             c.setRequestProperty("Accept-Encoding", "identity");
             if (c.getResponseCode() != 200 || !"https".equals(c.getURL().getProtocol()))
@@ -90,7 +91,8 @@ final class AppUpdate {
         return firstAvailable((prefix, source) -> {
             progress.show(source + " · 检查中…");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            copy(prefix + RELEASES + "latest/download/android-update.json", out, 16384, null);
+            long ts = System.currentTimeMillis() / 1000L;
+            copy(prefix + RELEASES + "latest/download/android-update.json?t=" + ts, out, 16384, null);
             JSONObject json = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
             return new AppUpdate(json.getString("tag"), json.getLong("versionCode"));
         });
@@ -111,7 +113,7 @@ final class AppUpdate {
             File file = File.createTempFile("update-", ".apk", dir);
             try {
                 try (OutputStream out = new FileOutputStream(file)) {
-                    copy(prefix + RELEASES + "download/" + tag + "/" + name, out, 128 << 20,
+                    copy(prefix + RELEASES + "download/" + tag + "/" + name + "?b=" + code, out, 128 << 20,
                             amount -> progress.show(source + " · " + amount));
                 }
                 progress.show("正在验证安装包…");
