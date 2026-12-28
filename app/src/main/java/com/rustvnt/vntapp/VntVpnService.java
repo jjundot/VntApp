@@ -129,6 +129,8 @@ public final class VntVpnService extends VpnService {
     private RootIpv6Guard ipv6Guard;
     private volatile RootRoutePlan rootRoutePlan;
     private RootRoutePlan vpnRoutePlan;
+    private volatile String vpnRequest = "none";
+    private volatile String coreRoutes = "unknown";
     private RootAccess.Session advancedGateway;
     private GatewayPlan installedGateway;
     private List<String> rootLocalSubnets = List.of();
@@ -629,6 +631,12 @@ public final class VntVpnService extends VpnService {
         }
         RootRouteMode parsedRootMode = RootRouteMode.parse(config.optString("android_root_route_mode"));
         boolean parsedKernelNat = config.optBoolean("android_kernel_nat", true);
+        if ((parsedRootMode == RootRouteMode.SMART || parsedRootMode == RootRouteMode.FULL)
+                && VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input")).isEmpty()) {
+            // Automatically pull the remote 0.0.0.0/0 exit gateway in the background when
+            // Smart/Full mode is active without an explicit manual default route.
+            config.put("auto_sync_subnet", true);
+        }
         if (parsedRootMode != RootRouteMode.MANUAL && dns.enabled
                 && !dns.customServers.isEmpty() && !config.has("overseas_dns")) {
             config.put("overseas_dns", new JSONArray(dns.servers()));
@@ -674,7 +682,11 @@ public final class VntVpnService extends VpnService {
         if (!created.isNoTun()) {
             if (rootRouteMode != RootRouteMode.MANUAL || systemGatewayEnabled) {
                 rootLocalSubnets = resolved.localSubnets();
-                rootRoutePlan = loadRootPlan(created, false, false);
+                // Non-root Split DNS and userspace CN direct bypass live entirely inside Core
+                // and do not depend on the TUN fd existing yet. Arm them BEFORE establishVpn()
+                // so Android's immediate network validation probes to 198.18.0.2:53 are answered
+                // without a startup race.
+                rootRoutePlan = loadRootPlan(created, false, !systemGatewayEnabled);
                 if (systemGatewayEnabled) {
                     ipv6Guard = RootIpv6Guard.start();
                 }
@@ -685,8 +697,13 @@ public final class VntVpnService extends VpnService {
             created.startTun(tunFd);
             tunActive = true;
             if (rootRoutePlan != null) {
-                applyRootPlan(created);
+                if (systemGatewayEnabled) {
+                    applyRootPlan(created);
+                } else {
+                    installSystemGateway();
+                }
             }
+            captureVpn("cold-start");
             if (systemGatewayEnabled || ipv6Guard != null) {
                 startGatewayWatch();
             }
@@ -796,6 +813,7 @@ public final class VntVpnService extends VpnService {
             boolean androidHotOnly = !Objects.equals(name, activeProfileName)
                     || resolved.hotspotKernelNat() != hotspotKernelNat;
 
+            if (routeModeChanged) captureVpn("before-switch-to-" + resolved.rootRouteMode());
             pendingReloadContext = new PendingReloadContext(
                     id, name, rawJson, resolved.json(), nextDns,
                     resolved.rootRouteMode(), resolved.systemGatewayEnabled(),
@@ -945,7 +963,26 @@ public final class VntVpnService extends VpnService {
                     || pending.blockIpv6() != vpnRoutePlan.blockIpv6()));
             boolean needsInterface = tunActive
                     && (change.isVpnRebuild() || change.isInstanceRebuild() || routePlanChanged);
+            String nextCoreRoutes = VpnDiagnostics.summarize(change.getRoutes());
+            NetworkDiagnostics.record("VPN change from=" + rootRouteMode + " to=" + effectiveRootMode
+                    + " reload=" + isReload + " needsInterface=" + needsInterface
+                    + " routePlanChanged=" + routePlanChanged + " coreRoutes=" + nextCoreRoutes);
             if (needsInterface) {
+                // Arm or clear non-root Core DNS/direct-bypass handlers BEFORE establishVpnForChange()
+                // so the new VPN interface never hits a stale handler or startup validation race.
+                if (!effectiveSystemGateway) {
+                    if (nextNeedsRootPlan) {
+                        pending = RootRoutePlan.load(expectedNetwork, effectiveRootMode, false,
+                                effectiveLocalSubnets, true, true, effectiveKernelNat);
+                    } else if (before != null || previousSystemGateway) {
+                        try {
+                            RootRoutePlan.load(expectedNetwork, RootRouteMode.MANUAL, false,
+                                    List.of(), false, true, hotspotKernelNat);
+                        } catch (Exception error) {
+                            Log.w("VNT", "预清理分流状态失败", error);
+                        }
+                    }
+                }
                 String cidr = change.getIp() != null ? change.getIp() : establishedCidr;
                 int mtu = change.getMtu() != null ? change.getMtu() : configuredMtu(effectiveConfigJson);
                 ParcelFileDescriptor replacement = establishVpnForChange(
@@ -957,6 +994,7 @@ public final class VntVpnService extends VpnService {
                 ChangeApplyResult result = expectedNetwork.applyRuntimeChange(fd);
                 if (result.isApplied()) {
                     establishedCidr = cidr;
+                    coreRoutes = nextCoreRoutes;
                     commitReloadContext(reloadCtx);
                     commitRuntimeChangeApplied(expectedNetwork, cidr, nextNeedsRootPlan,
                             before != null || previousSystemGateway);
@@ -971,9 +1009,11 @@ public final class VntVpnService extends VpnService {
             }
             ChangeApplyResult result = expectedNetwork.applyRuntimeChange();
             if (result.isApplied()) {
+                coreRoutes = nextCoreRoutes;
                 commitReloadContext(reloadCtx);
                 applyRootPlanTransition(expectedNetwork, nextNeedsRootPlan,
                         before != null || previousSystemGateway);
+                captureVpn("runtime-no-fd");
                 refreshRuntimeApi();
                 publishRuntimeState();
                 return true;
@@ -998,6 +1038,7 @@ public final class VntVpnService extends VpnService {
                 ChangeApplyResult retry = expectedNetwork.applyRuntimeChange(fd);
                 if (retry.isApplied()) {
                     establishedCidr = cidr;
+                    coreRoutes = nextCoreRoutes;
                     commitReloadContext(reloadCtx);
                     commitRuntimeChangeApplied(expectedNetwork, cidr, nextNeedsRootPlan,
                             before != null || previousSystemGateway);
@@ -1061,7 +1102,11 @@ public final class VntVpnService extends VpnService {
             try {
                 RootRoutePlan.load(expectedNetwork, RootRouteMode.MANUAL, false,
                         List.of(), false, true, hotspotKernelNat);
-            } catch (Exception ignored) { }
+                NetworkDiagnostics.record("Core reset to MANUAL completed");
+            } catch (Exception error) {
+                NetworkDiagnostics.record("Core reset to MANUAL failed: " + error.getClass().getSimpleName());
+                Log.w("VNT", "重置分流状态失败", error);
+            }
             if (ipv6Guard != null) {
                 ipv6Guard.close();
                 ipv6Guard = null;
@@ -1085,6 +1130,7 @@ public final class VntVpnService extends VpnService {
             }
         }
         applyRootPlanTransition(expectedNetwork, nextNeedsRootPlan, hadRootState);
+        captureVpn("runtime-new-fd");
         refreshRuntimeApi();
         publishRuntimeState();
     }
@@ -1157,14 +1203,20 @@ public final class VntVpnService extends VpnService {
                 : arrayStrings(config.optJSONArray("input"));
         List<VpnRouteSet.Route> vpnRoutes = plan == null ? rootRouteMode.routes(ip, prefixLen, inbound)
                 : VpnRouteSet.rebuild(ip, prefixLen, plan.vpn());
+        coreRoutes = VpnDiagnostics.summarize(inbound);
         rememberTunRoutes(vpnRoutes);
         boolean blockIpv6 = shouldBlockIpv6(plan, systemGatewayEnabled);
         configureBuilderPlatform(builder, blockIpv6);
-        applyVpnRoutes(builder, vpnRoutes, plan);
-        configureIpv6(builder, ip, blockIpv6);
-        configureDns(builder, ip, plan, rootRouteMode, activeDns);
+        int excluded = applyVpnRoutes(builder, vpnRoutes, plan, rootRouteMode);
+        List<String> requestedDns = configureDns(builder, ip, plan, rootRouteMode, activeDns);
         ParcelFileDescriptor established = builder.establish();
-        if (established != null) vpnRoutePlan = plan;
+        if (established != null) {
+            setUnderlyingNetworks(null);
+            vpnRoutePlan = plan;
+            vpnRequest = "source=cold mode=" + rootRouteMode + " ip=" + ip + "/" + prefixLen
+                    + " mtu=" + clampMtu(config.optInt("mtu", DEFAULT_MTU)) + " blockIPv6=" + blockIpv6
+                    + " excludedPrefixes=" + excluded + " DNS=" + requestedDns;
+        }
         return established;
     }
 
@@ -1189,11 +1241,16 @@ public final class VntVpnService extends VpnService {
         rememberTunRoutes(vpnRoutes);
         boolean blockIpv6 = shouldBlockIpv6(plan, config.optBoolean("system_wifi_gateway", false));
         configureBuilderPlatform(builder, blockIpv6);
-        applyVpnRoutes(builder, vpnRoutes, plan);
-        configureIpv6(builder, ip, blockIpv6);
-        configureDns(builder, ip, plan, routeMode, dns);
+        int excluded = applyVpnRoutes(builder, vpnRoutes, plan, routeMode);
+        List<String> requestedDns = configureDns(builder, ip, plan, routeMode, dns);
         ParcelFileDescriptor established = builder.establish();
-        if (established != null) vpnRoutePlan = plan;
+        if (established != null) {
+            setUnderlyingNetworks(null);
+            vpnRoutePlan = plan;
+            vpnRequest = "source=runtime mode=" + routeMode + " ip=" + ip + "/" + prefixLen
+                    + " mtu=" + clampMtu(mtu) + " blockIPv6=" + blockIpv6
+                    + " excludedPrefixes=" + excluded + " DNS=" + requestedDns;
+        }
         return established;
     }
 
@@ -1213,75 +1270,58 @@ public final class VntVpnService extends VpnService {
     }
 
     /**
-     * On Android 13+ (API 33+), managed split/direct/full modes install a `0.0.0.0/0`
-     * default route plus native `excludeRoute` (`RTN_THROW`) prefixes for excluded ranges
-     * so `LinkProperties` always keeps a valid IPv4 default route.
+     * On Android 13+ (API 33+), default-gateway tunnel modes (Smart/Full) install a `0.0.0.0/0`
+     * default route plus lightweight native `excludeRoute` (`RTN_THROW`) prefixes for private/local
+     * ranges so `LinkProperties` keeps a valid IPv4 default route without Binder bloat.
+     * Direct/LAN/Manual modes only add explicit tunnel routes so they never hijack `0.0.0.0/0`
+     * or leave the default VPN network without DNS servers.
      */
-    private static void applyVpnRoutes(Builder builder, List<VpnRouteSet.Route> vpnRoutes,
-                                       RootRoutePlan plan) {
-        if (plan != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    private static int applyVpnRoutes(Builder builder, List<VpnRouteSet.Route> vpnRoutes,
+                                       RootRoutePlan plan, RootRouteMode routeMode) {
+        if (plan != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && (routeMode == RootRouteMode.SMART || routeMode == RootRouteMode.FULL)) {
             addRoute(builder, "0.0.0.0", 0);
-            for (VpnRouteSet.Route excluded : VpnRouteSet.androidExcludeRoutes(vpnRoutes)) {
+            List<VpnRouteSet.Route> exclusions = VpnRouteSet.androidExcludeRoutes(vpnRoutes);
+            for (VpnRouteSet.Route excluded : exclusions) {
                 excludeRoute(builder, excluded.address(), excluded.prefix());
             }
-            return;
+            return exclusions.size();
         }
         for (VpnRouteSet.Route route : vpnRoutes) {
             addRoute(builder, route.address(), route.prefix());
         }
-    }
-
-    /** Non-root Full mode captures IPv6 into TUN so vnt-core rejects external IPv6 immediately without leaking. */
-    private void configureIpv6(Builder builder, String ipv4, boolean blockIpv6) {
-        if (!blockIpv6) return;
-        String ipv6 = deriveVirtualIpv6(ipv4);
-        if (ipv6 != null) {
-            builder.addAddress(ipv6, activeVirtualIpv6PrefixLen > 0 ? activeVirtualIpv6PrefixLen : 96);
-            builder.addRoute("::", 0);
-        }
-    }
-
-    private String deriveVirtualIpv6(String ipv4) {
-        if (ipv4 != null && !ipv4.isBlank()) {
-            String[] octets = ipv4.split("\\.", -1);
-            if (octets.length == 4) {
-                try {
-                    int b0 = Integer.parseInt(octets[0]);
-                    int b1 = Integer.parseInt(octets[1]);
-                    int b2 = Integer.parseInt(octets[2]);
-                    int b3 = Integer.parseInt(octets[3]);
-                    if (b0 >= 0 && b0 <= 255 && b1 >= 0 && b1 <= 255
-                            && b2 >= 0 && b2 <= 255 && b3 >= 0 && b3 <= 255) {
-                        return String.format(java.util.Locale.US, "fd76:6e74::%x:%x",
-                                (b0 << 8) | b1, (b2 << 8) | b3);
-                    }
-                } catch (NumberFormatException ignored) { }
-            }
-        }
-        return activeVirtualIpv6;
+        return 0;
     }
 
     /** Applied on initial establishment and every route/subscription driven rebuild. */
-    private void configureDns(Builder builder, String ip, RootRoutePlan plan,
+    private List<String> configureDns(Builder builder, String ip, RootRoutePlan plan,
                               RootRouteMode routeMode, VpnDnsSettings dns) {
         if (plan != null && plan.tunDnsIp() != null && !plan.tunDnsIp().isBlank()) {
+            // The resolver lives inside Core. Keep its host route explicit even
+            // when managed routing uses a default route and excluded prefixes.
+            builder.addRoute(plan.tunDnsIp(), 32);
             builder.addDnsServer(plan.tunDnsIp());
-            return;
+            return List.of(plan.tunDnsIp());
         }
-        if (routeMode == RootRouteMode.DIRECT || routeMode == RootRouteMode.LAN) return;
+        if (routeMode == RootRouteMode.DIRECT || routeMode == RootRouteMode.LAN) return List.of();
         if (routeMode == RootRouteMode.SMART) {
             builder.addDnsServer(ip);
-            return;
+            return List.of(ip);
         }
         if (routeMode == RootRouteMode.FULL && plan != null) {
-            for (String resolver : plan.overseasDns()) builder.addDnsServer(resolver);
-            return;
+            for (String resolver : plan.overseasDns()) {
+                builder.addRoute(resolver, 32);
+                builder.addDnsServer(resolver);
+            }
+            return plan.overseasDns();
         }
+        List<String> requested = new ArrayList<>();
         tunnelDns(routeMode, dns).apply(new VpnDnsSettings.Sink() {
-            @Override public void addDnsServer(String server) { builder.addDnsServer(server); }
+            @Override public void addDnsServer(String server) { builder.addDnsServer(server); requested.add(server); }
             // Both TCP and UDP follow the same host route through the native TUN.
             @Override public void addRoute(String address, int prefix) { builder.addRoute(address, prefix); }
         });
+        return requested;
     }
 
     private VpnDnsSettings tunnelDns() {
@@ -1562,7 +1602,19 @@ public final class VntVpnService extends VpnService {
         stopSelf();
     }
 
+    private void captureVpn(String phase) {
+        RootRoutePlan plan = rootRoutePlan;
+        String details = "hotspot=" + systemGatewayEnabled + " TUN=" + tunActive
+                + "\nBuilder " + vpnRequest + "\nVPN prefixes " + VpnDiagnostics.summarize(gatewayTunCidrs)
+                + "\nCore routes " + coreRoutes
+                + "\nCore plan " + (plan == null ? "none" : "splitDns=" + plan.splitDns()
+                + " tunDns=" + plan.tunDnsIp() + " dnsPort=" + plan.dnsPort()
+                + " overseasDns=" + plan.overseasDns() + " blockIPv6=" + plan.blockIpv6());
+        VpnDiagnostics.capture(this, phase, rootRouteMode, details);
+    }
+
     private void cleanupNative() {
+        if (tunActive) captureVpn("stop-requested");
         stopGatewayWatch();
         systemGatewayEnabled = false;
         gatewayFingerprint = null;

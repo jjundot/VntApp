@@ -20,8 +20,10 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.TypefaceSpan;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,12 +46,14 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
+import androidx.appcompat.widget.AppCompatButton;
 import androidx.core.graphics.Insets;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.GravityCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.TextViewCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import com.google.zxing.BarcodeFormat;
 import com.journeyapps.barcodescanner.BarcodeEncoder;
@@ -134,10 +138,12 @@ public final class MainActivity extends AppCompatActivity {
     private final ActivityResultLauncher<String> diagnosticDocument = registerForActivityResult(
             new ActivityResultContracts.CreateDocument("text/plain"), uri -> {
                 if (uri == null) return;
-                String report = NetworkDiagnostics.export(VntVpnService.state(), currentVersion(), coreVersion());
+                String version = currentVersion(), core = coreVersion();
                 new Thread(() -> {
                     try (java.io.OutputStream output = getContentResolver().openOutputStream(uri)) {
                         if (output == null) throw new java.io.IOException("No document output stream");
+                        String report = NetworkDiagnostics.export(VntVpnService.state(), version, core)
+                                + VpnDiagnostics.report(getApplicationContext());
                         output.write(report.getBytes(StandardCharsets.UTF_8));
                     } catch (Exception error) {
                         runOnUiThread(() -> toast("诊断日志保存失败"));
@@ -511,7 +517,7 @@ public final class MainActivity extends AppCompatActivity {
         export.setMinimumHeight(dp(48));
         export.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("导出诊断日志")
-                .setMessage("日志包含本机和对端 IP 地址及端口，可在保存后查看。")
+                .setMessage("包含本次应用运行期间的 VPN 切换记录、IP 地址、端口、系统路由和 DNS 信息。分享前请检查隐私信息。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (dialog, which) ->
                         diagnosticDocument.launch("VNT-network-" + System.currentTimeMillis() + ".txt"))
@@ -532,9 +538,6 @@ public final class MainActivity extends AppCompatActivity {
                 : network.ip() + " / " + network.prefixLen());
         detailRow(card, "网关", network == null ? "-" : network.gateway());
         detailRow(card, "IPv4 路由模式", routeModeLabel(VntVpnService.activeRouteMode()));
-        String defaultExit = VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input"));
-        detailRow(card, "默认出口网关", defaultExit.isEmpty()
-                ? (config.optBoolean("auto_sync_subnet") ? "自动同步" : "-") : defaultExit);
         detailRow(card, "网络编号", config.optString("network_code", "-"));
         detailRow(card, "MTU", String.valueOf(config.optInt("mtu", 1380)));
         detailRow(card, "NAT 类型", current.nat == null ? "-" : current.nat.type());
@@ -969,7 +972,7 @@ public final class MainActivity extends AppCompatActivity {
                 JSONArray servers = config.optJSONArray("server");
                 card.addView(labelValue("服务器", servers == null ? "-" : servers.optString(0), textBody()), top(4));
             }
-            LinearLayout buttons = row();
+            List<Button> profileActions = new ArrayList<>();
             Button connection;
             if (activeProfile) {
                 connection = current.status == VntState.Status.STOPPING
@@ -987,25 +990,25 @@ public final class MainActivity extends AppCompatActivity {
                     connection.setOnClickListener(v -> requestVpn(profile));
                 }
             }
-            buttons.addView(connection, end(6));
+            profileActions.add(connection);
             if (activeProfile && current.status == VntState.Status.RUNNING) {
                 Button reload = reloadPlan != null && reloadPlan.hasChanges()
                         ? primary(reloadButtonText(reloadPlan))
                         : ghost("重载");
                 reload.setOnClickListener(v -> requestReload(profile, reloadPlan, true));
-                buttons.addView(reload, end(6));
+                profileActions.add(reload);
             }
             Button edit = ghost("编辑");
             edit.setOnClickListener(v -> editProfile(profile));
-            buttons.addView(edit, end(6));
+            profileActions.add(edit);
             Button delete = ghost("删除");
             delete.setEnabled(!activeProfile);
             delete.setTextColor(activeProfile ? textMuted() : rose());
             delete.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("删除配置")
                     .setMessage("确定要删除 “" + profile.name + "” 吗？")
                     .setNegativeButton("取消", null).setPositiveButton("删除", (d, w) -> { store.delete(profile.id); render(); }).show());
-            buttons.addView(delete);
-            card.addView(buttons, top(10));
+            profileActions.add(delete);
+            card.addView(adaptiveActionRow(profileActions), top(10));
             pageHost.addView(card, top(8));
         }
     }
@@ -1300,7 +1303,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout subnet = section(form, "子网路由（点对网）", false);
         ListInput inputRoutes = new ListInput(subnet, "自定义入栈网段", "例如：192.168.2.0/24,10.26.0.2",
                 "＋ 添加入栈网段", VntConfigStore.Profile.extractCustomInputRoutes(config.optJSONArray("input")),
-                "配置在访问端，仅填写具体子网（默认出口网关请在「路由与智能分流」中单独设置）。格式：目标 CIDR,出口节点虚拟 IP。");
+                "配置在访问端，填写需要访问的对端内网子网。格式：目标 CIDR,出口节点虚拟 IP。");
         ListInput outputRoutes = new ListInput(subnet, "出栈允许网段", "例如：192.168.1.0/24",
                 "＋ 添加出栈网段", toList(config.optJSONArray("output")),
                 "配置在出口端，是点对网的授权边界。只开放确实需要访问的真实 IPv4 网段。");
@@ -1482,7 +1485,7 @@ public final class MainActivity extends AppCompatActivity {
                             subscriptionName.getText().toString(), subscription.getText().toString(), existing);
                     RootRouteMode routeMode = RootRouteMode.values()[subSmart.mode().getSelectedItemPosition()];
                     saved = profile.withSmartRouting(routeMode,
-                                    subSmart.defaultGateway().getText().toString(),
+                                    subSmart.preservedDefaultGateway(),
                                     subSmart.domesticDns().getText().toString(),
                                     subSmart.overseasDns().getText().toString(),
                                     subSmart.directRoute().getText().toString(),
@@ -1511,10 +1514,11 @@ public final class MainActivity extends AppCompatActivity {
                         return;
                     }
                     String customInputJoined = inputRoutes.joined();
+                    String preservedGateway = manualSmart.preservedDefaultGateway();
                     for (String line : customInputJoined.split("\\r?\\n")) {
                         if (VntConfigStore.Profile.isDefaultRouteEntry(line)) {
-                            toast("默认出口 (0.0.0.0/0) 请在「路由与智能分流 → 默认出口网关」中设置，无需写入自定义入栈网段");
-                            return;
+                            int comma = line.indexOf(',');
+                            if (comma >= 0) preservedGateway = line.substring(comma + 1).trim();
                         }
                     }
                     String rules = lanPolicies.getText().toString();
@@ -1531,7 +1535,7 @@ public final class MainActivity extends AppCompatActivity {
                             chosenSubnets.get(0));
                     if (existing != null) profile = profile.withId(existing.id);
                     saved = profile.withSmartRouting(routeMode,
-                                    manualSmart.defaultGateway().getText().toString(),
+                                    preservedGateway,
                                     manualSmart.domesticDns().getText().toString(),
                                     manualSmart.overseasDns().getText().toString(),
                                     manualSmart.directRoute().getText().toString(),
@@ -1566,7 +1570,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private record SmartRoutingFields(
             Spinner mode,
-            EditText defaultGateway,
+            String preservedDefaultGateway,
             EditText domesticDns,
             EditText overseasDns,
             EditText directRoute,
@@ -1583,48 +1587,10 @@ public final class MainActivity extends AppCompatActivity {
         spinner.setSelection(initialMode.ordinal());
         form.addView(text("IPv4 路由模式", 14, true, textStrong()), top(6));
         form.addView(spinnerBox(spinner), top(5));
-        form.addView(text("无需 root，支持热重载切换。智能分流内置 GeoIP 与分流 DNS。",
+        form.addView(text("无需 root，支持热重载切换。智能分流内置 GeoIP 与分流 DNS，默认出口网关由后台自动同步。",
                 11, false, textMuted()), top(5));
 
         String initialGateway = VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input"));
-        LinearLayout gatewayBox = column();
-        gatewayBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        gatewayBox.setBackground(round(frostBg(), 5, frostBorder(), 1));
-        fieldLabel(gatewayBox, "默认出口网关（远端 VNT 节点 IP）",
-                "全局和智能分流模式下的默认公网出口节点虚拟 IP（独立管理，不会出现在下方自定义入栈网段中）。请确保远端节点在 output 中放行了 0.0.0.0/0；留空时若开启「自动同步节点子网」将自动使用远端上报的默认出口。");
-        LinearLayout gatewayRow = row();
-        gatewayRow.setGravity(Gravity.CENTER_VERTICAL);
-        EditText defaultGateway = input(initialGateway, false, "例如：10.26.0.2（留空可自动同步）");
-        gatewayRow.addView(defaultGateway, weighted());
-        List<VntApi.ClientInfo> selectablePeers = selectableGatewayPeers();
-        if (!selectablePeers.isEmpty()) {
-            Button pick = ghost("选节点");
-            pick.setTextSize(12);
-            pick.setOnClickListener(v -> showGatewayPickerDialog(selectablePeers, defaultGateway));
-            LinearLayout.LayoutParams pickParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pickParams.leftMargin = dp(8);
-            gatewayRow.addView(pick, pickParams);
-        }
-        gatewayBox.addView(gatewayRow, top(6));
-        gatewayBox.addView(text("独立管理，不会混入下方「自定义入栈网段」。请确保远端节点放行了 0.0.0.0/0。",
-                11, false, textMuted()), top(5));
-        form.addView(gatewayBox, top(10));
-
-        Runnable updateGatewayVisibility = () -> {
-            RootRouteMode selected = RootRouteMode.values()[spinner.getSelectedItemPosition()];
-            boolean show = selected == RootRouteMode.SMART
-                    || selected == RootRouteMode.FULL
-                    || !defaultGateway.getText().toString().trim().isEmpty();
-            gatewayBox.setVisibility(show ? View.VISIBLE : View.GONE);
-        };
-        updateGatewayVisibility.run();
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                updateGatewayVisibility.run();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
 
         EditText domesticDns = field(form, "国内 DNS 服务器",
                 String.join(", ", toList(config.optJSONArray("domestic_dns"))), false,
@@ -1654,39 +1620,8 @@ public final class MainActivity extends AppCompatActivity {
                 "留空使用内置 china_ip_list",
                 "自定义中国大陆 IP CIDR 列表下载 URL；留空则使用内置规则。");
 
-        return new SmartRoutingFields(spinner, defaultGateway, domesticDns, overseasDns, directRoute,
+        return new SmartRoutingFields(spinner, initialGateway, domesticDns, overseasDns, directRoute,
                 directDomains, overseasDomains, geoipUrl);
-    }
-
-    private List<VntApi.ClientInfo> selectableGatewayPeers() {
-        VntState current = VntVpnService.state();
-        if (current.status != VntState.Status.RUNNING || current.clients.isEmpty()) return Collections.emptyList();
-        List<VntApi.ClientInfo> peers = new ArrayList<>();
-        for (VntApi.ClientInfo client : current.clients) {
-            if (client.ip() == null || client.ip().isBlank()) continue;
-            if (client.ip().equals(current.ip)) continue;
-            peers.add(client);
-        }
-        return peers;
-    }
-
-    private void showGatewayPickerDialog(List<VntApi.ClientInfo> peers, EditText targetField) {
-        String[] labels = new String[peers.size() + 1];
-        labels[0] = "不指定（留空，使用自动同步出口）";
-        for (int i = 0; i < peers.size(); i++) {
-            VntApi.ClientInfo peer = peers.get(i);
-            String title = peer.name().isEmpty() ? "未命名设备" : peer.name();
-            String onlineTag = peer.online() ? "在线" : "离线";
-            labels[i + 1] = title + " · " + peer.ip() + "（" + onlineTag + "）";
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("选择默认出口网关")
-                .setItems(labels, (dialog, which) -> {
-                    if (which == 0) targetField.setText("");
-                    else targetField.setText(peers.get(which - 1).ip());
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 
     private EditText addLanPolicies(LinearLayout form, JSONObject config, boolean rooted) {
@@ -2329,16 +2264,35 @@ public final class MainActivity extends AppCompatActivity {
     private Button ghost(String value) { return styledButton(value, bgCard(), textBody(), border()); }
 
     private Button styledButton(String value, int background, int foreground, int stroke) {
-        Button button = new Button(this);
+        AppCompatButton button = new AppCompatButton(this);
         button.setText(value);
         button.setTextSize(12);
         button.setTextColor(foreground);
         button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
         button.setMinHeight(dp(34));
         button.setMinimumHeight(dp(34));
         button.setPadding(dp(11), 0, dp(11), 0);
         button.setBackground(round(background, 5, stroke, stroke == 0 ? 0 : 1));
         return button;
+    }
+
+    private LinearLayout adaptiveActionRow(List<Button> actions) {
+        LinearLayout container = row();
+        for (int i = 0; i < actions.size(); i++) {
+            Button button = actions.get(i);
+            button.setMaxLines(1);
+            button.setEllipsize(TextUtils.TruncateAt.END);
+            button.setPadding(dp(6), 0, dp(6), 0);
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                    button, 9, 12, 1, TypedValue.COMPLEX_UNIT_SP);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(36), 1);
+            if (i > 0) params.leftMargin = dp(6);
+            container.addView(button, params);
+        }
+        return container;
     }
 
     private Button iconButton(String value) {
