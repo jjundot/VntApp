@@ -1026,6 +1026,11 @@ public final class MainActivity extends AppCompatActivity {
 
     private void about() {
         String currentVersion = currentVersion();
+        long currentBuild = currentVersionCode();
+        String versionBadge = currentBuild > 0 ? "v" + currentVersion + " (#" + currentBuild + ")" : "v" + currentVersion;
+        String currentVersionDetail = currentBuild > 0
+                ? "当前版本 v" + currentVersion + "（构建 " + currentBuild + "）"
+                : "当前版本 v" + currentVersion;
         LinearLayout hero = card();
         ImageView logo = new ImageView(this);
         logo.setImageResource(com.rustvnt.vntapp.R.drawable.vnt_icon);
@@ -1033,13 +1038,13 @@ public final class MainActivity extends AppCompatActivity {
         hero.addView(logo, size(48, 48));
         hero.addView(text("VNT", 16, true, textStrong()), top(8));
         hero.addView(text("简单、高效的异地组网与内网穿透工具", 12, false, textMuted()), top(3));
-        hero.addView(text("Android v" + currentVersion + " · Rust 核心 " + coreVersion(),
+        hero.addView(text("Android " + versionBadge + " · Rust 核心 " + coreVersion(),
                 11, false, textMuted()), top(6));
         pageHost.addView(hero);
 
         LinearLayout update = card();
         update.addView(text("版本更新", 13, true, textStrong()));
-        update.addView(text("当前版本 v" + currentVersion, 12, false, textMuted()), top(5));
+        update.addView(text(currentVersionDetail, 12, false, textMuted()), top(5));
         Button checkUpdate = primary("检查更新");
         checkUpdate.setOnClickListener(v -> checkForUpdates(checkUpdate, currentVersion));
         update.addView(checkUpdate, top(8));
@@ -1156,6 +1161,15 @@ public final class MainActivity extends AppCompatActivity {
             return version == null || version.trim().isEmpty() ? "未知" : normalizeVersion(version);
         } catch (PackageManager.NameNotFoundException ignored) {
             return "未知";
+        }
+    }
+
+    private long currentVersionCode() {
+        try {
+            return androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+                    getPackageManager().getPackageInfo(getPackageName(), 0));
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return 0;
         }
     }
 
