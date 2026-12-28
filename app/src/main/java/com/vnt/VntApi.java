@@ -94,7 +94,7 @@ public final class VntApi {
                 for (int j = 0; j < routeArray.length(); j++) {
                     JSONObject route = routeArray.getJSONObject(j);
                     routes.add(new RouteDetail(route.getString("route_key"), route.getString("protocol"),
-                            route.getInt("metric"), route.getInt("rtt")));
+                            route.getInt("metric"), route.getInt("rtt"), route.optBoolean("active")));
                 }
                 result.add(new RouteInfo(item.getString("ip"), routes));
             }
@@ -170,6 +170,6 @@ public final class VntApi {
                              String routeProtocol, Integer routeMetric, Integer rtt, int keyEqual,
                              PacketLoss loss, Traffic traffic, String directEndpoint,
                              List<String> lanUdpCandidates, LanProbe lanProbe, String relayNextHop) {}
-    public record RouteDetail(String key, String protocol, int metric, int rtt) {}
+    public record RouteDetail(String key, String protocol, int metric, int rtt, boolean active) {}
     public record RouteInfo(String ip, List<RouteDetail> routes) {}
 }

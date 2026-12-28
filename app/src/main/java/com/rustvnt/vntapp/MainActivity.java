@@ -902,7 +902,13 @@ public final class MainActivity extends AppCompatActivity {
             card.addView(ipView);
             if (group.routes().isEmpty()) card.addView(text("暂无路由", 12, false, textMuted()), top(6));
             for (VntApi.RouteDetail route : group.routes()) {
-                card.addView(text(route.protocol() + "  " + route.key(), 12, false, textBody()), top(6));
+                LinearLayout heading = row();
+                heading.addView(text(route.protocol().toUpperCase(Locale.ROOT), 12, true, textBody()), weighted());
+                if (route.active()) {
+                    heading.addView(chip("当前使用", sage(), colorWithAlpha(sage(), 26)));
+                }
+                card.addView(heading, top(8));
+                card.addView(text(route.key(), 12, false, textBody()), top(2));
                 card.addView(text("Metric " + route.metric() + "  ·  " + route.rtt() + " ms", 11, false, textMuted()), top(2));
             }
             pageHost.addView(card, top(8));
@@ -2456,7 +2462,9 @@ public final class MainActivity extends AppCompatActivity {
         }
         String endpoint = client.directEndpoint();
         boolean ipv6 = endpoint.startsWith("[") && !endpoint.startsWith("[::ffff:");
-        return ipv6 ? "P2P6 直连" : "P2P 直连";
+        String protocol = client.routeProtocol();
+        String suffix = protocol == null || protocol.isEmpty() ? "" : " " + protocol.toUpperCase(Locale.ROOT);
+        return (ipv6 ? "P2P6" : "P2P") + suffix + " 直连";
     }
 
     private int connectionModeColor(VntApi.ClientInfo client) {
