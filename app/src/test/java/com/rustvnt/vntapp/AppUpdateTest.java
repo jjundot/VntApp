@@ -13,8 +13,13 @@ public class AppUpdateTest {
             if (!prefix.isEmpty()) throw new IOException();
             return label;
         });
-        assertEquals(Arrays.asList("https://gh-proxy.com/", "https://ghproxy.net/",
-                "https://ghfile.geekertao.top/", ""), attempts);
+        assertEquals(Arrays.asList(
+                "https://gh.yc.dotx.online/",
+                "https://v6.gh-proxy.com/",
+                "https://gh-proxy.com/",
+                "https://edgeone.gh-proxy.com/",
+                "https://ghproxy.net/",
+                ""), attempts);
         assertEquals("GitHub", result);
     }
 
