@@ -64,10 +64,6 @@ import com.vnt.VntApi;
 import com.vnt.VntManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -79,8 +75,22 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity {
-    private static final String APP_RELEASES = "https://github.com/jjundot/VntApp/releases";
-    private static final String UPDATE_METADATA_URL = APP_RELEASES + "/latest/download/android-update.json";
+    private String pendingApk;
+    private boolean updating;
+    private final ActivityResultLauncher<Intent> installAccess = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (pendingApk == null) return;
+                if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                    toast("未允许安装，请重新检查更新后授权");
+                    return;
+                }
+                installUpdate();
+            });
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("pendingApk", pendingApk);
+        super.onSaveInstanceState(state);
+    }
 
     private DrawerLayout drawer;
     private LinearLayout pageHost;
@@ -176,6 +186,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) pendingApk = savedInstanceState.getString("pendingApk");
         // Android 15+ enforces edge-to-edge for apps targeting recent SDKs. Older
         // versions should retain the platform's normal content fitting behavior.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -1051,87 +1062,92 @@ public final class MainActivity extends AppCompatActivity {
         toast("GitHub 地址已复制");
     }
 
-    private void checkForUpdates(Button button, String currentVersion) {
+    private void checkForUpdates(Button button, String version) {
+        if (updating) return;
+        updating = true;
         button.setEnabled(false);
-        button.setText("检查中…");
         updateExecutor.execute(() -> {
-            HttpURLConnection connection = null;
             try {
-                connection = (HttpURLConnection) new URL(UPDATE_METADATA_URL).openConnection();
-                connection.setConnectTimeout(10_000);
-                connection.setReadTimeout(10_000);
-                connection.setUseCaches(false);
-                connection.setRequestProperty("Cache-Control", "no-cache");
-                connection.setRequestProperty("Accept", "application/json");
-                connection.setRequestProperty("User-Agent", "VNT-Android");
-                int statusCode = connection.getResponseCode();
-                if (statusCode == HttpURLConnection.HTTP_NOT_FOUND) {
-                    throw new IllegalStateException("最新发布尚未提供更新信息");
-                }
-                if (statusCode != HttpURLConnection.HTTP_OK) {
-                    throw new IllegalStateException("GitHub 返回 HTTP " + statusCode);
-                }
-
-                StringBuilder response = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                        connection.getInputStream(), StandardCharsets.UTF_8))) {
-                    char[] buffer = new char[4096];
-                    int count;
-                    while ((count = reader.read(buffer)) != -1) response.append(buffer, 0, count);
-                }
-
-                JSONObject release = new JSONObject(response.toString());
-                String tag = release.getString("tag");
-                long latestCode = release.getLong("versionCode");
-                if (!tag.matches("[A-Za-z0-9][A-Za-z0-9._-]*") || latestCode <= 0) {
-                    throw new IllegalStateException("最新版本信息无效");
-                }
-                long installedCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+                AppUpdate update = AppUpdate.latest(progress(button));
+                long installed = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
                         getPackageManager().getPackageInfo(getPackageName(), 0));
-                runOnUiThread(() -> showUpdateResult(button, currentVersion, installedCode, tag, latestCode));
-            } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     resetUpdateButton(button);
-                    toast("检查更新失败：" + error.getMessage());
+                    if (update.code <= installed) {
+                        toast("当前已是最新版本");
+                        return;
+                    }
+                    new AlertDialog.Builder(this)
+                            .setTitle("发现新版本 " + update.tag)
+                            .setMessage("当前版本 v" + version + "（构建 " + installed + "）"
+                                    + "\n新版本构建 " + update.code + " · " + AppUpdate.abi(Build.SUPPORTED_ABIS))
+                            .setNegativeButton("稍后", null)
+                            .setPositiveButton("下载并安装", (d, w) -> downloadUpdate(update, button))
+                            .show();
                 });
-            } finally {
-                if (connection != null) connection.disconnect();
+            } catch (Exception e) {
+                updateFailure(button, "检查更新失败");
             }
         });
     }
 
-    private void showUpdateResult(Button button, String currentVersion, long installedCode,
-                                  String tag, long latestCode) {
-        if (isFinishing() || isDestroyed()) return;
-        resetUpdateButton(button);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this);
-        if (latestCode > installedCode) {
-            String latestVersion = normalizeVersion(tag);
-            dialog.setTitle("发现新版本 v" + latestVersion)
-                    .setMessage("当前版本：v" + currentVersion + "（构建 " + installedCode + "）"
-                            + "\n最新版本：v" + latestVersion + "（构建 " + latestCode + "）")
-                    .setNegativeButton("稍后", null)
-                    .setPositiveButton("前往下载", (ignored, which) -> openUrl(APP_RELEASES + "/tag/" + tag));
-        } else {
-            dialog.setTitle("已是最新版本")
-                    .setMessage("当前版本：v" + currentVersion)
-                    .setPositiveButton("确定", null);
+    private AppUpdate.Progress progress(Button button) {
+        return text -> runOnUiThread(() -> button.setText(text));
+    }
+
+    private void downloadUpdate(AppUpdate update, Button button) {
+        updating = true;
+        button.setEnabled(false);
+        updateExecutor.execute(() -> {
+            try {
+                java.io.File apk = update.download(getApplicationContext(), progress(button));
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    resetUpdateButton(button);
+                    pendingApk = apk.getAbsolutePath();
+                    installUpdate();
+                });
+            } catch (Exception e) {
+                updateFailure(button, "所有线路下载或验签失败，请稍后重试");
+            }
+        });
+    }
+
+    private void installUpdate() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                installAccess.launch(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            java.io.File apk = new java.io.File(pendingApk);
+            if (!apk.isFile()) {
+                toast("安装包已失效，请重新下载");
+                return;
+            }
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".updates", apk);
+            startActivity(new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            pendingApk = null;
+        } catch (Exception e) {
+            toast("无法启动系统安装程序，请检查安装权限");
         }
-        dialog.show();
+    }
+
+    private void updateFailure(Button button, String message) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            resetUpdateButton(button);
+            toast(message);
+        });
     }
 
     private void resetUpdateButton(Button button) {
+        updating = false;
         button.setEnabled(true);
         button.setText("检查更新");
-    }
-
-    private void openUrl(String url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception error) {
-            toast("无法打开下载页面");
-        }
     }
 
     private String currentVersion() {
