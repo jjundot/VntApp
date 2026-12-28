@@ -1501,7 +1501,7 @@ public final class MainActivity extends AppCompatActivity {
                             subscriptionName.getText().toString(), subscription.getText().toString(), existing);
                     RootRouteMode routeMode = RootRouteMode.values()[subSmart.mode().getSelectedItemPosition()];
                     saved = profile.withSmartRouting(routeMode,
-                                    subSmart.preservedDefaultGateway(),
+                                    subSmart.defaultGateway().getText().toString().trim(),
                                     subSmart.domesticDns().getText().toString(),
                                     subSmart.overseasDns().getText().toString(),
                                     subSmart.directRoute().getText().toString(),
@@ -1530,11 +1530,13 @@ public final class MainActivity extends AppCompatActivity {
                         return;
                     }
                     String customInputJoined = inputRoutes.joined();
-                    String preservedGateway = manualSmart.preservedDefaultGateway();
-                    for (String line : customInputJoined.split("\\r?\\n")) {
-                        if (VntConfigStore.Profile.isDefaultRouteEntry(line)) {
-                            int comma = line.indexOf(',');
-                            if (comma >= 0) preservedGateway = line.substring(comma + 1).trim();
+                    String defaultGatewayValue = manualSmart.defaultGateway().getText().toString().trim();
+                    if (defaultGatewayValue.isEmpty()) {
+                        for (String line : customInputJoined.split("\\r?\\n")) {
+                            if (VntConfigStore.Profile.isDefaultRouteEntry(line)) {
+                                int comma = line.indexOf(',');
+                                if (comma >= 0) defaultGatewayValue = line.substring(comma + 1).trim();
+                            }
                         }
                     }
                     String rules = lanPolicies.getText().toString();
@@ -1551,7 +1553,7 @@ public final class MainActivity extends AppCompatActivity {
                             chosenSubnets.get(0));
                     if (existing != null) profile = profile.withId(existing.id);
                     saved = profile.withSmartRouting(routeMode,
-                                    preservedGateway,
+                                    defaultGatewayValue,
                                     manualSmart.domesticDns().getText().toString(),
                                     manualSmart.overseasDns().getText().toString(),
                                     manualSmart.directRoute().getText().toString(),
@@ -1586,7 +1588,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private record SmartRoutingFields(
             Spinner mode,
-            String preservedDefaultGateway,
+            EditText defaultGateway,
             EditText domesticDns,
             EditText overseasDns,
             EditText directRoute,
@@ -1603,10 +1605,13 @@ public final class MainActivity extends AppCompatActivity {
         spinner.setSelection(initialMode.ordinal());
         form.addView(text("IPv4 路由模式", 14, true, textStrong()), top(6));
         form.addView(spinnerBox(spinner), top(5));
-        form.addView(text("无需 root，支持热重载切换。智能分流内置 GeoIP 与分流 DNS，默认出口网关由后台自动同步。",
+        form.addView(text("无需 root，支持热重载切换。智能分流内置 GeoIP 与分流 DNS，默认出口留空时由后台自动同步。",
                 11, false, textMuted()), top(5));
 
         String initialGateway = VntConfigStore.Profile.extractDefaultGateway(config.optJSONArray("input"));
+        EditText defaultGateway = field(form, "默认出口网关（可选）", initialGateway, false,
+                "留空自动同步，例如：192.168.226.60",
+                "智能分流或全局模式下指定 0.0.0.0/0 远端出口节点虚拟 IP；留空时后台自动从组网同步远端出口。不会在下方「子网路由」中重复显示。");
 
         EditText domesticDns = field(form, "国内 DNS 服务器",
                 String.join(", ", toList(config.optJSONArray("domestic_dns"))), false,
@@ -1636,7 +1641,7 @@ public final class MainActivity extends AppCompatActivity {
                 "留空使用内置 china_ip_list",
                 "自定义中国大陆 IP CIDR 列表下载 URL；留空则使用内置规则。");
 
-        return new SmartRoutingFields(spinner, initialGateway, domesticDns, overseasDns, directRoute,
+        return new SmartRoutingFields(spinner, defaultGateway, domesticDns, overseasDns, directRoute,
                 directDomains, overseasDomains, geoipUrl);
     }
 
