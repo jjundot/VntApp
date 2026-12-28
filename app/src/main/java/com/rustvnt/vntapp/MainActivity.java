@@ -829,7 +829,9 @@ public final class MainActivity extends AppCompatActivity {
         detailRow(content, "虚拟 IP", client.ip());
         content.addView(connectionModeView(client), top(8));
         if (!client.directEndpoint().isEmpty()) {
-            detailRow(content, "当前直连地址", client.directEndpoint());
+            String protocol = client.routeProtocol();
+            String prefix = protocol == null || protocol.isEmpty() ? "" : protocol.toLowerCase(Locale.ROOT) + "://";
+            detailRow(content, "当前直连地址", prefix + client.directEndpoint());
         }
         detailRow(content, "延迟", client.rtt() == null ? "-" : client.rtt() + " ms");
         detailRow(content, "丢包率", client.loss() == null ? "-"
