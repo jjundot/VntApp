@@ -76,6 +76,21 @@ public class VntConfigStoreTest {
 
     @Test public void allowsOneServerWithoutExplicitIp() throws Exception {
         validate("quic://vpn.example.com:29872", "");
+        validate("ws://vpn.example.com:29872", "");
+        validate("ws://vpn.example.com:29872/speed/doAnalsLoad.do", "");
+    }
+
+    @Test public void defaultsWsHostToSpeedtestCnAndSupportsOverride() throws Exception {
+        VntConfigStore.Profile profile = VntConfigStore.Profile.create(
+                "test", "ws://1.2.3.4:29872", "net", "", "dev", "phone",
+                "", 1380, false, false, false, true, false, false, false,
+                "", "", "", "", "", "", false, false, false,
+                "skip", "", "", false, "", "", null);
+        assertEquals("speedtest.cn", profile.config().optString("ws_host"));
+        assertEquals("custom.example.com",
+                profile.withWsHost(" custom.example.com ").config().optString("ws_host"));
+        assertEquals("speedtest.cn",
+                profile.withWsHost("   ").config().optString("ws_host"));
     }
 
     @Test public void rejectsNoServerWithoutExplicitIp() {

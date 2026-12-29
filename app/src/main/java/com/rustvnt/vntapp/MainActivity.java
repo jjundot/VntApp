@@ -1203,7 +1203,7 @@ public final class MainActivity extends AppCompatActivity {
                 "例如：team-prod-net", "标识要加入的虚拟网络。连接同一服务器且网络编号相同的节点会进入同一个虚拟网络；所有需要互通的节点必须填写一致，它不是加密密码。");
         ListInput servers = new ListInput(basic, "服务器地址", "例如：quic://1.2.3.4:29872",
                 "＋ 添加服务器", toList(config.optJSONArray("server")),
-                "用于注册、发现对端和中继。固定虚拟 IP 时服务器只提供后台增强能力，可配置多个地址容错，也可完全省略；无服务器时至少配置一个可直连节点作为网络种子。支持主机:端口（默认 tcp://）、quic://、tcp://、wss://，以及 dynamic://域名或 dynamic://http(s)://接口地址。");
+                "用于注册、发现对端和中继。固定虚拟 IP 时服务器只提供后台增强能力，可配置多个地址容错，也可完全省略；无服务器时至少配置一个可直连节点作为网络种子。支持主机:端口（默认 tcp://）、quic://、tcp://、wss://、ws://（内置加密，默认伪装 Host speedtest.cn、路径 /speed/doAnalsLoad.do），以及 dynamic://域名或 dynamic://http(s)://接口地址。");
         ListInput peerAddresses = new ListInput(basic, "可直连节点地址", "例如：192.168.1.10:29873",
                 "＋ 添加可直连节点", toList(config.optJSONArray("peer_address")),
                 "预先告诉本机某个 VNT 节点可能直连的公网或局域网地址，可减少发现和打洞等待。支持 ip:端口、域名:端口、tcp://、udp://，以及 dynamic://域名或 dynamic://http(s)://接口地址；不带协议时同时尝试 TCP 和 UDP，端口必须是对端的隧道端口。");
@@ -1303,6 +1303,11 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout security = section(form, "安全配置", false);
         EditText password = field(security, "组网加密密码", config.optString("password"), true,
                 "留空则不加密", "互通的 VNT 节点必须使用完全相同的密码。建议使用高强度随机密码。");
+        String savedWsHost = config.optString("ws_host", "").trim();
+        EditText wsHost = field(security, "WS 伪装域名",
+                savedWsHost.isEmpty() ? VntConfigStore.Profile.DEFAULT_WS_HOST : savedWsHost, false,
+                VntConfigStore.Profile.DEFAULT_WS_HOST,
+                "使用 ws:// 连接服务器时 HTTP Upgrade 请求伪装的 Host 域名，默认 speedtest.cn；不影响实际连接的服务器地址和证书验签。");
         String savedCertMode = config.optString("cert_mode", "skip");
         String savedFingerprint = "";
         if (savedCertMode.startsWith("finger:")) {
@@ -1576,6 +1581,7 @@ public final class MainActivity extends AppCompatActivity {
                                     manualSmart.geoipUrl().getText().toString())
                             .withHotspotRules(systemWifiGateway.isChecked(), kernelNat.isChecked(), rules)
                             .withClientRelay(clientRelay.isChecked())
+                            .withWsHost(wsHost.getText().toString())
                             .withP2pPaths(p2pPaths.transports(), p2pPaths.modes()).withDns(new VpnDnsSettings(
                             takeOverDns.isChecked(), dnsServers.getText().toString()));
                 }

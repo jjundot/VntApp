@@ -74,6 +74,7 @@ final class VntConfigStore {
         /** Rust 核心 P2P 栈的 IPv6 MTU 下限（vnt-core MIN_MTU），低于它的配置会被核心拒绝 */
         static final int MIN_MTU = 1280;
         static final int MAX_MTU = 9000;
+        static final String DEFAULT_WS_HOST = "speedtest.cn";
         final String id;
         final String name;
         final String json;
@@ -148,6 +149,7 @@ final class VntConfigStore {
             WifiSubnet.writeSelections(config, advertiseSubnets);
             config.put("allow_mapping", allowMapping);
             config.put("cert_mode", certMode.trim().isEmpty() ? "skip" : certMode.trim());
+            config.put("ws_host", DEFAULT_WS_HOST);
             if (!tunnelPort.trim().isEmpty()) {
                 int port = Integer.parseInt(tunnelPort.trim());
                 if (port < 0 || port > 65535) throw new IllegalArgumentException("隧道端口必须在 0-65535 之间");
@@ -215,6 +217,12 @@ final class VntConfigStore {
 
         Profile withClientRelay(boolean enabled) throws JSONException {
             JSONObject config = config().put("allow_client_relay", enabled);
+            return new Profile(id, name, config.toString(), mode, subscription, dns);
+        }
+
+        Profile withWsHost(String wsHost) throws JSONException {
+            String value = wsHost == null ? "" : wsHost.trim();
+            JSONObject config = config().put("ws_host", value.isEmpty() ? DEFAULT_WS_HOST : value);
             return new Profile(id, name, config.toString(), mode, subscription, dns);
         }
 
